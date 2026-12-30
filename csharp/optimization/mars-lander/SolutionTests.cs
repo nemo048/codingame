@@ -67,11 +67,16 @@ public class SolutionTests
         Assert.That(Guidance.Find(ship, ReadTerrain(1)), Is.Empty);
     }
 
-    [TestCase("2500 2700 0 0 550 0 0", 1, 343)]
-    [TestCase("6500 2800 -100 0 600 90 0", 2, 372)]
-    [TestCase("6500 2800 -90 0 750 90 0", 1, 517)]
-    [TestCase("500 2700 100 0 800 -90 0", 4, 548)]
-    [TestCase("6500 2700 -50 0 1000 90 0", 5, 729)]
+    public static TestCaseData[] Flights => new[]
+    {
+        new TestCaseData("2500 2700 0 0 550 0 0", 1, 343),
+        new TestCaseData("6500 2800 -100 0 600 90 0", 2, 372),
+        new TestCaseData("6500 2800 -90 0 750 90 0", 1, 517),
+        new TestCaseData("500 2700 100 0 800 -90 0", 4, 548),
+        new TestCaseData("6500 2700 -50 0 1000 90 0", 5, 729),
+    };
+
+    [TestCaseSource(nameof(Flights))]
     public void LandsOnFlatGround(string initial, int map, int reserve)
     {
         var terrain = ReadTerrain(map);
@@ -119,7 +124,7 @@ public class SolutionTests
         }
     }
 
-    private static Terrain ReadTerrain(int map)
+    internal static Terrain ReadTerrain(int map)
     {
         var data = map switch
         {
