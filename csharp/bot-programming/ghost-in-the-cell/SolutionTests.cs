@@ -292,6 +292,79 @@ public class SolutionTests
     }
 
     [Test]
+    public void SavesBothBombsWhenTheStartingFactoryIsBelowMaximumProduction()
+    {
+        var strategy = new Campaign();
+        var distances = new[,] { { 0, 3 }, { 3, 0 } };
+        var first = BombingBoard(distances);
+        first.Factories[1].Production = 2;
+
+        Assert.That(strategy.Plan(first, 24), Does.Not.Contain("BOMB"));
+        Assert.That(strategy.Plan(BombingBoard(distances), 24), Does.Contain("BOMB"));
+        Assert.That(strategy.Plan(BombingBoard(distances), 24), Does.Contain("BOMB"));
+    }
+
+    [TestCase(2, "BOMB 0 1")]
+    [TestCase(3, "BOMB 0 1;BOMB 0 2")]
+    public void CanBombTwoDistinctTargetsWhileLeavingRoomForMoves(int limit, string expected)
+    {
+        var input = new StringReader("""
+            0 FACTORY 1 0 2 0 0
+            1 FACTORY -1 7 3 0 0
+            2 FACTORY -1 5 2 0 0
+            """);
+        var first = BombingBoard(new[,] { { 0, 3 }, { 3, 0 } });
+        first.Factories[1].Production = 2;
+        var strategy = new Campaign();
+        strategy.Plan(first, 24);
+        var distances = new[,] { { 0, 4, 3 }, { 4, 0, 2 }, { 3, 2, 0 } };
+        var board = Board.Read(distances, input, 3);
+
+        Assert.That(strategy.Plan(board, limit), Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void TakesProductiveFactoryThenContestsTheCenterBeforeUpgrading()
+    {
+        var input = new StringReader("""
+            0 FACTORY 0 0 0 0 0
+            1 FACTORY 1 20 2 0 0
+            2 FACTORY -1 20 2 0 0
+            3 FACTORY 0 6 2 0 0
+            """);
+        var distances = new[,] { { 0, 1, 1, 5 }, { 1, 0, 4, 3 }, { 1, 4, 0, 7 }, { 5, 3, 7, 0 } };
+        var board = Board.Read(distances, input, 4);
+
+        var actions = new Campaign().Plan(board, 24);
+
+        Assert.That(actions, Is.EqualTo("MOVE 1 3 7;MOVE 1 0 13"));
+    }
+
+    [TestCase(6, 6, "MOVE 1 3 1;MOVE 1 0 1;MOVE 1 0 4")]
+    [TestCase(6, 7, "MOVE 1 3 7")]
+    [TestCase(6, 19, "MOVE 1 3 19")]
+    [TestCase(5, 19, "MOVE 1 3 1;MOVE 1 0 1")]
+    public void RoutesLargeReservesThroughAnEmptyRelayOnlyWhenFaster(int distance, int units, string expected)
+    {
+        var input = new StringReader($"""
+            0 FACTORY 0 0 0 0 0
+            1 FACTORY 1 {units} 0 0 0
+            2 FACTORY -1 {units} 0 0 0
+            3 FACTORY 0 0 0 0 0
+            """);
+        var distances = new[,]
+        {
+            { 0, distance, distance, 1 },
+            { distance, 0, 13, 3 },
+            { distance, 13, 0, 9 },
+            { 1, 3, 9, 0 }
+        };
+        var board = Board.Read(distances, input, 4);
+
+        Assert.That(new Campaign().Plan(board, 24), Is.EqualTo(expected));
+    }
+
+    [Test]
     public void SecuresFreeCentralFactoryAndMovesReservesThroughIt()
     {
         var input = new StringReader("""
@@ -460,10 +533,65 @@ public class SolutionTests
         Assert.That(strategy.Plan(SupplyBoard(), 24), Is.EqualTo("WAIT"));
     }
 
+    [Test]
+    public void SavesForAnUpgradeInsteadOfLaunchingALongAttack()
+    {
+        var input = new StringReader("""
+            0 FACTORY 1 9 2 0 0
+            1 FACTORY -1 0 1 0 0
+            """);
+        var board = Board.Read(new[,] { { 0, 3 }, { 3, 0 } }, input, 2);
+        board.Factories[0].EnemyDistance = 3;
+
+        Assert.That(board.ChooseOrders(1), Is.EqualTo("WAIT"));
+        board.Investing = false;
+        Assert.That(board.ChooseOrders(1), Is.EqualTo("MOVE 0 1 9"));
+    }
+
+    [TestCase(2, 1, "MOVE 0 1 10")]
+    [TestCase(3, 1, "WAIT")]
+    [TestCase(3, 3, "MOVE 0 1 11")]
+    public void LimitsLongAttacksToTheNearestEnemy(int distance, int nearest, string expected)
+    {
+        var input = new StringReader("""
+            0 FACTORY 1 20 3 0 0
+            1 FACTORY -1 0 1 0 0
+            """);
+        var board = Board.Read(new[,] { { 0, distance }, { distance, 0 } }, input, 2);
+        board.Factories[0].EnemyDistance = nearest;
+
+        Assert.That(board.ChooseOrders(1), Is.EqualTo(expected));
+    }
+
+    [TestCase(1, "MOVE 0 1 3")]
+    [TestCase(2, "WAIT")]
+    [TestCase(3, "WAIT")]
+    public void LimitsPartialAttacksToNearbyEnemies(int distance, string expected)
+    {
+        var input = new StringReader("""
+            0 FACTORY 1 3 3 0 0
+            1 FACTORY -1 30 1 0 0
+            """);
+        var board = Board.Read(new[,] { { 0, distance }, { distance, 0 } }, input, 2);
+        board.Factories[0].EnemyDistance = distance;
+
+        Assert.That(board.ChooseOrders(1), Is.EqualTo(expected));
+    }
+
+    [TestCase(1, 14)]
+    [TestCase(2, 12)]
+    [TestCase(3, 10)]
+    public void KeepsExtraDefendersNearEnemies(int distance, int required)
+    {
+        var factory = new Factory(0) { EnemyDistance = distance };
+
+        Assert.That(factory.UpgradeThreshold(), Is.EqualTo(required));
+    }
+
     [TestCase(2, 0)]
-    [TestCase(3, 12)]
+    [TestCase(3, 10)]
     [TestCase(4, 10)]
-    public void AdjustsTheUpgradeReserveToTheNearestEnemy(int distance, int expected)
+    public void FundsUpgradesOnlyAtASafeDistance(int distance, int expected)
     {
         var board = SupplyBoard();
         var target = board.Factories[1];

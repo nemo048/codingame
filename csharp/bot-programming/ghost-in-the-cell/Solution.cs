@@ -143,7 +143,7 @@ public sealed class Factory
 
     public int UpgradeThreshold()
     {
-        var buffer = Math.Max(0, 4 - EnemyDistance) * 2;
+        var buffer = Math.Max(0, 3 - EnemyDistance) * 2;
 
         return 10 + buffer;
     }
@@ -324,6 +324,11 @@ public sealed class Board
             return;
         }
 
+        if (future.Owner == -1 && !target.IsMine && AvoidLongAttack(route))
+        {
+            return;
+        }
+
         var needed = target.RequiredAt(route.Arrival);
 
         if (needed > spare)
@@ -339,6 +344,16 @@ public sealed class Board
         orders.Add(new Move(route, amount, priority));
     }
 
+    private bool AvoidLongAttack(Route route)
+    {
+        if (route.Distance <= 2)
+        {
+            return false;
+        }
+
+        return route.Distance > route.Source.EnemyDistance || SavesForUpgrade(route.Source);
+    }
+
     private static int CaptureSupport(Factory target, Garrison future)
     {
         if (future.Owner != -1)
@@ -346,7 +361,7 @@ public sealed class Board
             return 0;
         }
 
-        return target.Production * 2;
+        return target.Production * 4 + 2;
     }
 
     private static bool WorthCapturing(Route route)
@@ -419,7 +434,7 @@ public sealed class Board
             return;
         }
 
-        if (target.Current.Owner == 0 || SavesForUpgrade(route.Source))
+        if (target.Current.Owner == 0 || route.Distance > 1 || SavesForUpgrade(route.Source))
         {
             return;
         }
@@ -430,7 +445,7 @@ public sealed class Board
 
     private bool SavesForUpgrade(Factory source)
     {
-        var safe = source.EnemyDistance >= 3 && source.Disabled == 0;
+        var safe = source.EnemyDistance >= 2 && source.Disabled == 0;
         var timeToUpgrade = source.Blast == 0 || source.Blast > 3;
 
         if (!Investing || !safe || !timeToUpgrade || source.Production >= 3)
@@ -531,6 +546,55 @@ public sealed class Board
         return new Move(path, Math.Min(spare, missing), priority);
     }
 
+    public void ClaimCenter(List<string> commands, int limit)
+    {
+        if (commands.Count >= limit || !Enemies.Any() || Allies.Count() != 1)
+        {
+            return;
+        }
+
+        var source = Allies.Single();
+        var spare = source.Available();
+
+        if (spare < 7)
+        {
+            return;
+        }
+
+        var center = Factories
+            .Where(factory => factory.Current.Owner == 0 && factory.Current.Units == 0)
+            .Where(factory => Distances[source.Id, factory.Id] == factory.EnemyDistance)
+            .OrderBy(factory => factory.EnemyDistance)
+            .FirstOrDefault();
+
+        if (center == null)
+        {
+            return;
+        }
+
+        var route = Approach(source, center);
+
+        if (route.Distance <= 3)
+        {
+            commands.Add(new Move(route, spare, 0).Commit());
+        }
+    }
+
+    private Route Approach(Factory source, Factory center)
+    {
+        var direct = new Route(source, center, Distances[source.Id, center.Id]);
+
+        return Factories
+            .Where(target => target != source && target != center && target.Current.Owner == 0)
+            .Select(target => new Route(source, target, Distances[source.Id, target.Id]))
+            .Where(path => path.Distance < path.Target.EnemyDistance)
+            .Where(path => path.Target.Current.Units == 0 || path.Target.Forecast(path.Arrival).Owner == 1)
+            .Where(path => path.Arrival + Distances[path.Target.Id, center.Id] < direct.Distance)
+            .OrderBy(path => path.Arrival + Distances[path.Target.Id, center.Id])
+            .ThenBy(path => Distances[path.Target.Id, center.Id])
+            .FirstOrDefault() ?? direct;
+    }
+
     public void ReinforceFront(List<string> commands, int limit)
     {
         foreach (var source in Allies.OrderByDescending(factory => factory.EnemyDistance))
@@ -548,7 +612,7 @@ public sealed class Board
 
         var units = source.Available();
 
-        if (units == 0 || source.EnemyDistance <= 2)
+        if (units == 0 || source.EnemyDistance <= 1)
         {
             return;
         }
@@ -571,7 +635,7 @@ public sealed class Board
     {
         var target = path.Target;
         var travel = path.Arrival + target.EnemyDistance;
-        var detour = travel > path.Source.EnemyDistance + 1;
+        var detour = travel > path.Source.EnemyDistance + 2;
 
         if (detour || target.Blast >= path.Arrival || target.EnemyDistance == 0)
         {
@@ -596,18 +660,23 @@ public sealed class Campaign
         Turn++;
         var commands = new List<string>();
         Prepare(board);
-        var target = BombTarget(board);
-
-        if (target != null && limit > 1)
+        while (commands.Count + 1 < limit && BombTarget(board) is Factory target)
         {
             commands.Add(Launch(board, target));
         }
 
         board.Investing = Turn <= 188;
         board.AddOrders(commands, limit, .39);
+
+        if (Turn == 1)
+        {
+            board.AddOrders(commands, limit, .33);
+            board.ClaimCenter(commands, limit);
+        }
+
         Upgrade(board, commands, limit);
-        board.AddOrders(commands, limit, .025);
         board.SupportProduction(commands, limit);
+        board.AddOrders(commands, limit, .025);
         board.ReinforceFront(commands, limit);
         board.AddOrders(commands, limit);
 
@@ -673,7 +742,7 @@ public sealed class Campaign
 
         if (Turn == 1)
         {
-            return target.Current.Owner == -1 && target.Production > 0;
+            return target.Current.Owner == -1 && target.Production == 3;
         }
 
         if (target.Forecast(distance + 1).Owner != -1 || distance > 11)
@@ -681,11 +750,7 @@ public sealed class Campaign
             return false;
         }
 
-        var important = target.Production == 3 || target.Current.Units >= 18;
-
-        var timelyStrike = target.Production >= 2 && (distance <= 5 || Turn > 8);
-
-        return important || timelyStrike;
+        return target.Production >= 2 || target.Current.Units >= 18;
     }
 
     private static int Distance(Board board, Factory target)
