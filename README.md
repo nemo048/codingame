@@ -9,6 +9,12 @@
 | [Ghost in the Cell](https://www.codingame.com/multiplayer/bot-programming/ghost-in-the-cell) | C# | [Захват и оборона заводов](csharp/bot-programming/ghost-in-the-cell/) |
 | [Mad Pod Racing](https://www.codingame.com/multiplayer/bot-programming/mad-pod-racing) | C++17 | [Планирование траекторий](cpp/bot-programming/mad-pod-racing/) |
 
+## Optimization
+
+| Игра | Язык | Решение и тесты |
+| --- | --- | --- |
+| [Mars Lander](https://www.codingame.com/multiplayer/optimization/mars-lander) | C# | [Посадка с экономией топлива](csharp/optimization/mars-lander/) |
+
 ## Быстрый старт
 
 Для C# нужен [SDK .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0). Каждый бот имеет отдельный проект NUnit. При первом запуске тестов зависимости загружаются из NuGet.
@@ -17,6 +23,7 @@
 git clone https://github.com/nemo048/codingame.git
 cd codingame
 dotnet test csharp/bot-programming/ghost-in-the-cell/GhostInTheCell.csproj
+dotnet test csharp/optimization/mars-lander/MarsLander.csproj
 ```
 
 Для Mad Pod Racing нужны Bash, g++ и awk. Проверку можно запустить из корня репозитория.
