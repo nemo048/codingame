@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using NUnit.Framework;
 
@@ -351,5 +352,149 @@ public class SolutionTests
         var board = Board.Read(distances, input, 4);
 
         Assert.That(strategy.Plan(board, 24), Does.Contain("BOMB 0 1"));
+    }
+
+    [Test]
+    public void SendsOnlyTheDeficitAfterProductionAndKnownArrivals()
+    {
+        var board = SupplyBoard();
+        var target = board.Factories[1];
+        target.Production = 1;
+        target.Arrivals[1] = 4;
+        var commands = new List<string>();
+
+        board.SupportProduction(commands, 1);
+
+        Assert.That(commands, Is.EqualTo(new[] { "MOVE 0 1 3" }));
+        Assert.That(target.Forecast(3).Units, Is.EqualTo(10));
+    }
+
+    [TestCase(2, 3)]
+    [TestCase(3, 2)]
+    public void SplitsFundingAcrossFactoriesWithoutPayingTwice(int first, int second)
+    {
+        var input = new StringReader("""
+            0 FACTORY 1 6 3 0 0
+            1 FACTORY 1 0 0 0 0
+            2 FACTORY 1 8 3 0 0
+            """);
+        var distances = new[,] { { 0, first, 4 }, { first, 0, second }, { 4, second, 0 } };
+        var board = Board.Read(distances, input, 3);
+        var commands = new List<string>();
+
+        board.SupportProduction(commands, 24);
+
+        Assert.That(commands, Is.EqualTo(new[] { "MOVE 0 1 6", "MOVE 2 1 4" }));
+        Assert.That(board.Factories[1].Forecast(4).Units, Is.EqualTo(10));
+    }
+
+    [Test]
+    public void WaitsForCaptureBeforeFundingAProductiveFactory()
+    {
+        var board = SupplyBoard();
+        var target = board.Factories[1];
+        target.Current = new Garrison(0, 3);
+        target.Production = 1;
+        target.Arrivals[2] = 4;
+        var commands = new List<string>();
+
+        board.SupportProduction(commands, 24);
+
+        Assert.That(target.Forecast(3), Is.EqualTo(new Garrison(1, 2)));
+        Assert.That(commands, Is.Empty);
+    }
+
+    [Test]
+    public void AvoidsSendingUpgradeFundsIntoABlast()
+    {
+        var board = SupplyBoard();
+        board.Factories[1].Blast = 4;
+        var commands = new List<string>();
+
+        board.SupportProduction(commands, 24);
+
+        Assert.That(commands, Is.Empty);
+    }
+
+    [Test]
+    public void KeepsTheReserveForAnIncomingAttack()
+    {
+        var board = SupplyBoard();
+        board.Factories[0].Arrivals[1] = -21;
+        var commands = new List<string>();
+
+        board.SupportProduction(commands, 24);
+
+        Assert.That(commands, Is.EqualTo(new[] { "MOVE 0 1 2" }));
+        Assert.That(board.Factories[0].Forecast(1), Is.EqualTo(new Garrison(1, 0)));
+    }
+
+    [Test]
+    public void AvoidsFundingAFactoryDueToBeLost()
+    {
+        var board = SupplyBoard();
+        board.Factories[1].Arrivals[4] = -20;
+        var commands = new List<string>();
+
+        board.SupportProduction(commands, 24);
+
+        Assert.That(commands, Is.Empty);
+    }
+
+    [Test]
+    public void StopsFundingAndUpgradingAfterTurn188()
+    {
+        var strategy = new Campaign();
+
+        for (var turn = 1; turn < 188; turn++)
+        {
+            strategy.Plan(SupplyBoard(), 24);
+        }
+
+        var investment = strategy.Plan(SupplyBoard(), 24);
+        var endgame = SupplyBoard();
+        endgame.Factories[1].Current = new Garrison(1, 10);
+
+        Assert.That(investment, Is.EqualTo("MOVE 0 1 10"));
+        Assert.That(strategy.Plan(endgame, 24), Is.EqualTo("WAIT"));
+        Assert.That(strategy.Plan(SupplyBoard(), 24), Is.EqualTo("WAIT"));
+    }
+
+    [TestCase(2, 0)]
+    [TestCase(3, 12)]
+    [TestCase(4, 10)]
+    public void AdjustsTheUpgradeReserveToTheNearestEnemy(int distance, int expected)
+    {
+        var board = SupplyBoard();
+        var target = board.Factories[1];
+        target.EnemyDistance = distance;
+
+        board.SupportProduction(new List<string>(), 24);
+
+        Assert.That(target.Arrivals[3], Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void RespectsRemainingOrdersAndInvestmentCutoff()
+    {
+        var board = SupplyBoard();
+        var commands = new List<string>();
+
+        board.SupportProduction(commands, 0);
+        board.Investing = false;
+        board.SupportProduction(commands, 24);
+
+        Assert.That(commands, Is.Empty);
+        Assert.That(board.Factories[0].Current.Units, Is.EqualTo(20));
+    }
+
+    private static Board SupplyBoard()
+    {
+        var input = new StringReader("""
+            0 FACTORY 1 20 3 0 0
+            1 FACTORY 1 0 0 0 0
+            """);
+
+        return Board.Read(new[,] { { 0, 2 }, { 2, 0 } }, input, 2);
     }
 }

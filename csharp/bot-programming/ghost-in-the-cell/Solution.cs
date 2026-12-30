@@ -141,6 +141,13 @@ public sealed class Factory
         return Math.Max(0, defenders + 1 - allies);
     }
 
+    public int UpgradeThreshold()
+    {
+        var buffer = Math.Max(0, 4 - EnemyDistance) * 2;
+
+        return 10 + buffer;
+    }
+
     public int Available()
     {
         var reserve = 0;
@@ -186,6 +193,7 @@ public sealed class Board
 {
     public int[,] Distances { get; }
     public Factory[] Factories { get; }
+    public bool Investing { get; set; } = true;
     public List<Bomb> Bombs { get; } = new List<Bomb>();
     public IEnumerable<Factory> Allies => Factories.Where(factory => factory.IsMine);
     public IEnumerable<Factory> Enemies => Factories.Where(factory => factory.Current.Owner == -1);
@@ -397,7 +405,7 @@ public sealed class Board
         }
     }
 
-    private static void AddPartialAttack(List<Move> orders, Route route, int spare)
+    private void AddPartialAttack(List<Move> orders, Route route, int spare)
     {
         var target = route.Target;
 
@@ -420,12 +428,107 @@ public sealed class Board
         orders.Add(new Move(route, spare, priority));
     }
 
-    private static bool SavesForUpgrade(Factory source)
+    private bool SavesForUpgrade(Factory source)
     {
         var safe = source.EnemyDistance >= 3 && source.Disabled == 0;
         var timeToUpgrade = source.Blast == 0 || source.Blast > 3;
 
-        return safe && timeToUpgrade && source.Production is 1 or 2;
+        if (!Investing || !safe || !timeToUpgrade || source.Production >= 3)
+        {
+            return false;
+        }
+
+        if (source.Production > 0)
+        {
+            return true;
+        }
+
+        var future = source.Forecast(5);
+
+        return future.Owner == 1 && future.Units >= source.UpgradeThreshold();
+    }
+
+    public void SupportProduction(List<string> commands, int limit)
+    {
+        if (!Investing)
+        {
+            return;
+        }
+
+        foreach (var source in Allies.OrderByDescending(factory => factory.EnemyDistance))
+        {
+            SendSupport(source, commands, limit);
+        }
+    }
+
+    private void SendSupport(Factory source, List<string> commands, int limit)
+    {
+        if (commands.Count >= limit || SavesForUpgrade(source) || source.EnemyDistance < 3)
+        {
+            return;
+        }
+
+        var spare = source.Available();
+
+        if (spare == 0)
+        {
+            return;
+        }
+
+        var best = Factories
+            .Where(target => target != source && CanDevelop(target))
+            .Select(target => new Route(source, target, Distances[source.Id, target.Id]))
+            .Where(path => path.Distance <= 4)
+            .Select(path => PlanSupport(path, spare))
+            .OfType<Move>()
+            .OrderByDescending(move => move.Priority)
+            .FirstOrDefault();
+
+        if (best != null)
+        {
+            commands.Add(best.Commit());
+        }
+    }
+
+    private static bool CanDevelop(Factory target)
+    {
+        if (target.EnemyDistance < 3 || target.Blast > 0 || target.Production >= 3)
+        {
+            return false;
+        }
+
+        return target.IsMine || target.Current.Owner == 0 && target.Production == 0;
+    }
+
+    [return: MaybeNull]
+    private static Move PlanSupport(Route path, int spare)
+    {
+        var target = path.Target;
+        var future = target.Forecast(path.Arrival);
+
+        if (future.Owner != 1 || target.Disabled > path.Arrival)
+        {
+            return null;
+        }
+
+        var projected = target.Forecast(5);
+        var stock = Math.Max(future.Units, projected.Units - (5 - path.Arrival) * target.Production);
+        var missing = target.UpgradeThreshold() - stock;
+        var atRisk = projected.Owner != 1 || target.Forecast(6).Owner != 1;
+
+        if (missing <= 0 || atRisk)
+        {
+            return null;
+        }
+
+        if (target.Production > 0 && missing > spare + target.Production * 2)
+        {
+            return null;
+        }
+
+        var priority = (1.0 + target.EnemyDistance) / (path.Distance + missing * .25);
+
+        return new Move(path, Math.Min(spare, missing), priority);
     }
 
     public void ReinforceFront(List<string> commands, int limit)
@@ -500,9 +603,11 @@ public sealed class Campaign
             commands.Add(Launch(board, target));
         }
 
+        board.Investing = Turn <= 188;
         board.AddOrders(commands, limit, .39);
         Upgrade(board, commands, limit);
         board.AddOrders(commands, limit, .025);
+        board.SupportProduction(commands, limit);
         board.ReinforceFront(commands, limit);
         board.AddOrders(commands, limit);
 
@@ -602,7 +707,7 @@ public sealed class Campaign
         var canExpand = board.Factories.Any(factory => factory.Current.Owner == 0 && factory.Production > 0);
         var openingDuel = Turn <= 2 && !canExpand && board.Enemies.Any();
 
-        if (Turn > 188 || openingDuel)
+        if (!board.Investing || openingDuel)
         {
             return;
         }
@@ -622,8 +727,6 @@ public sealed class Campaign
             return false;
         }
 
-        var buffer = Math.Max(0, 4 - factory.EnemyDistance) * 2;
-
-        return factory.Available() >= 10 + buffer;
+        return factory.Available() >= factory.UpgradeThreshold();
     }
 }
