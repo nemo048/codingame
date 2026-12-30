@@ -13,6 +13,7 @@
 
 | Игра | Язык | Решение и тесты |
 | --- | --- | --- |
+| [Code vs Zombies](https://www.codingame.com/multiplayer/optimization/code-vs-zombies) | C# | [Спасение людей и поиск выгодных серий](csharp/optimization/code-vs-zombies/) |
 | [Mars Lander](https://www.codingame.com/multiplayer/optimization/mars-lander) | C# | [Посадка с экономией топлива](csharp/optimization/mars-lander/) |
 
 ## Быстрый старт
@@ -23,6 +24,7 @@
 git clone https://github.com/nemo048/codingame.git
 cd codingame
 dotnet test csharp/bot-programming/ghost-in-the-cell/GhostInTheCell.csproj
+dotnet test csharp/optimization/code-vs-zombies/CodeVsZombies.csproj
 dotnet test csharp/optimization/mars-lander/MarsLander.csproj
 ```
 
