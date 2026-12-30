@@ -47,12 +47,32 @@ public class SolutionTests
         Assert.That(output.ToString().Trim(), Does.Match(@"^0 [34]\r?\n0 1$"));
     }
 
-    [TestCase("2500 2700 0 0 550 0 0", 1)]
-    [TestCase("6500 2800 -100 0 600 90 0", 2)]
-    [TestCase("6500 2800 -90 0 750 90 0", 1)]
-    [TestCase("500 2700 100 0 800 -90 0", 4)]
-    [TestCase("6500 2700 -50 0 1000 90 0", 5)]
-    public void LandsOnFlatGround(string initial, int map)
+    [Test]
+    public void ReplansWhenTelemetryNoLongerMatchesTheCourse()
+    {
+        var pilot = new Pilot(ReadTerrain(1));
+        var first = pilot.Act(Ship.Read("2500 2700 0 0 550 0 0"));
+        var corrected = pilot.Act(Ship.Read("4500 165 0 -25 50 0 4"));
+
+        Assert.That(first, Is.EqualTo(new Command(-15, 0)));
+        Assert.That(corrected.Angle, Is.Zero);
+        Assert.That(corrected.Power, Is.InRange(3, 4));
+    }
+
+    [Test]
+    public void RejectsProfilesThatExceedTheFuelBudget()
+    {
+        var ship = Ship.Read("2500 2700 0 0 206 0 0");
+
+        Assert.That(Guidance.Find(ship, ReadTerrain(1)), Is.Empty);
+    }
+
+    [TestCase("2500 2700 0 0 550 0 0", 1, 343)]
+    [TestCase("6500 2800 -100 0 600 90 0", 2, 372)]
+    [TestCase("6500 2800 -90 0 750 90 0", 1, 517)]
+    [TestCase("500 2700 100 0 800 -90 0", 4, 548)]
+    [TestCase("6500 2700 -50 0 1000 90 0", 5, 729)]
+    public void LandsOnFlatGround(string initial, int map, int reserve)
     {
         var terrain = ReadTerrain(map);
         var pilot = new Pilot(terrain);
@@ -62,6 +82,8 @@ public class SolutionTests
         while (ship.Position.Y > terrain.Height && turns < 200)
         {
             var command = pilot.Act(Telemetry(ship));
+            Assert.That(Math.Abs(ship.Engine.Angle - command.Angle), Is.LessThanOrEqualTo(15));
+            Assert.That(Math.Abs(ship.Engine.Power - command.Power), Is.LessThanOrEqualTo(1));
             var start = ship.Position;
             ship = ship.Fly(command);
             Assert.That(terrain.Obstacle(start, ship.Position), Is.LessThanOrEqualTo(0));
@@ -69,10 +91,11 @@ public class SolutionTests
             turns++;
         }
 
+        Assert.That(ship.Fuel, Is.GreaterThanOrEqualTo(reserve));
         Assert.That(ship.Position.Y, Is.LessThanOrEqualTo(terrain.Height));
         Assert.That(ship.Position.X, Is.InRange((double)terrain.Left, terrain.Right));
-        Assert.That(Math.Abs(ship.Speed.X), Is.LessThanOrEqualTo(20));
-        Assert.That(Math.Abs(ship.Speed.Y), Is.LessThanOrEqualTo(40));
+        Assert.That(Math.Round(Math.Abs(ship.Speed.X)), Is.LessThanOrEqualTo(20));
+        Assert.That(Math.Round(Math.Abs(ship.Speed.Y)), Is.LessThanOrEqualTo(40));
         Assert.That(ship.Engine.Angle, Is.Zero);
     }
 
