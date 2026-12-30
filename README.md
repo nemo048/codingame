@@ -2,6 +2,22 @@
 
 Боты для [CodinGame](https://www.codingame.com/). Папки сгруппированы по языку и режиму игры. Все лиги одной игры используют общий каталог, история изменений хранится в Git.
 
+## Bot Programming
+
+| Игра | Язык | Решение и тесты |
+| --- | --- | --- |
+| [Ghost in the Cell](https://www.codingame.com/multiplayer/bot-programming/ghost-in-the-cell) | C# | [Захват и оборона заводов](csharp/bot-programming/ghost-in-the-cell/) |
+
+## Быстрый старт
+
+Для C# нужен [SDK .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0). Каждый бот имеет отдельный проект NUnit. При первом запуске тестов зависимости загружаются из NuGet.
+
+```sh
+git clone https://github.com/nemo048/codingame.git
+cd codingame
+dotnet test csharp/bot-programming/ghost-in-the-cell/GhostInTheCell.csproj
+```
+
 ## Структура
 
 Путь к игре имеет вид `<язык>/<режим>/<имя-игры>/`. В каждой папке лежат код, проверка и описание алгоритма на русском языке. Общие настройки C# и зависимости NUnit находятся в [csharp/Directory.Build.props](csharp/Directory.Build.props).
