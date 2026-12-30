@@ -134,8 +134,14 @@ public sealed class Simulation
         turn.Incoming.CopyTo(Zombies, 0);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public void Play(Point target)
+    {
+        Resolve(target);
+        MoveZombies();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public void Resolve(Point target)
     {
         Ash = Ash.Towards(target, 1000);
         var kills = Shoot();
@@ -154,7 +160,14 @@ public sealed class Simulation
         if (Alive == 0)
         {
             Score = 0;
+        }
+    }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public void MoveZombies()
+    {
+        if (Finished)
+        {
             return;
         }
 
@@ -165,6 +178,47 @@ public sealed class Simulation
             var zombie = Zombies[i];
             Zombies[i] = zombie.Towards(NearestHuman(zombie), 400);
         }
+    }
+
+    public double Volley(Point position, int radius)
+    {
+        var count = 0;
+        var squared = radius * radius;
+
+        for (var i = 0; i < Remaining; i++)
+        {
+            count += Convert.ToInt32(position.DistanceSquared(Zombies[i]) <= squared);
+        }
+
+        return Score + Bonuses[count] * Alive * Alive;
+    }
+
+    public double FormationValue()
+    {
+        if (Finished)
+        {
+            return 0;
+        }
+
+        var proximity = 0.0;
+        var dx = 0.0;
+        var dy = 0.0;
+        var squared = 0.0;
+
+        for (var i = 0; i < Remaining; i++)
+        {
+            var zombie = Zombies[i];
+            var distance = Ash.DistanceSquared(zombie);
+            dx += zombie.X - Ash.X;
+            dy += zombie.Y - Ash.Y;
+            squared += distance;
+            proximity += 1.0 / (1.0 + distance / 12000000.0);
+        }
+
+        var centerSquared = (dx * dx + dy * dy) / (Remaining * Remaining);
+        var spread = Math.Sqrt(Math.Max(0, squared / Remaining - centerSquared));
+
+        return Remaining + Math.Log(Alive) * 13 + proximity * 2.4 - spread * .005;
     }
 
     private double NearMisses(int kills)
@@ -268,6 +322,23 @@ public sealed class Route
     public double Score { get; set; }
     public double Potential { get; set; }
     public int Saved { get; set; }
+    public int Peak { get; private set; }
+    private double[] Points { get; } = new double[80];
+
+    public void RecordReward(int step, double reward)
+    {
+        Points[step] = reward;
+
+        if (step == 0 || reward > Points[Peak])
+        {
+            Peak = step;
+        }
+    }
+
+    public Point Destination(int step)
+    {
+        return Positions[step].Towards(Targets[step], 1000);
+    }
 
     public Route()
     {
@@ -292,6 +363,11 @@ public sealed class Route
         for (var i = 1; i <= Prefix / 4; i++)
         {
             Snapshots[i].Restore(parent.Snapshots[i]);
+        }
+
+        for (var step = 0; step < Prefix; step++)
+        {
+            RecordReward(step, parent.Points[step]);
         }
 
         Array.Copy(parent.Positions, Positions, Prefix);
@@ -324,12 +400,233 @@ public sealed class Route
             return Saved > other.Saved;
         }
 
+        if (Length == other.Length)
+        {
+            return Potential > other.Potential;
+        }
+
         return Length < other.Length;
+    }
+}
+
+public sealed class BranchPlan
+{
+    public Point[] Targets { get; } = new Point[80];
+    public int Length { get; set; }
+    public Simulation State { get; } = new Simulation();
+    public double Merit { get; set; }
+
+    public void Extend(BranchPlan parent, Point target)
+    {
+        Array.Copy(parent.Targets, Targets, parent.Length);
+        Targets[parent.Length] = target;
+        Length = parent.Length + 1;
+    }
+}
+
+public sealed class Formation
+{
+    private static int Width => 24;
+    private Point[] Endpoints { get; } = new Point[Width];
+    private BranchPlan[] Current { get; set; } = CreateBeam();
+    private BranchPlan[] Next { get; set; } = CreateBeam();
+    private BranchPlan Trial { get; set; } = new BranchPlan();
+    private int Count { get; set; }
+    private Point[] Directions { get; } = CreateDirections(14, 1000);
+    private Point[] Shots { get; } = CreateDirections(48, 999);
+    public BranchPlan Best { get; } = new BranchPlan();
+
+    private static BranchPlan[] CreateBeam()
+    {
+        var beam = new BranchPlan[Width];
+
+        for (var i = 0; i < beam.Length; i++)
+        {
+            beam[i] = new BranchPlan();
+        }
+
+        return beam;
+    }
+
+    private static Point[] CreateDirections(int count, int radius)
+    {
+        var directions = new Point[count + 1];
+
+        for (var i = 0; i < directions.Length - 1; i++)
+        {
+            var angle = i * Math.PI * 2 / count;
+            directions[i] = new Point((int)(radius * Math.Cos(angle)), (int)(radius * Math.Sin(angle)));
+        }
+
+        return directions;
+    }
+
+    public void Search(Turn turn, Stopwatch timer, int deadline = 50)
+    {
+        Current[0].State.Reset(turn);
+        Current[0].Length = 0;
+        Best.Length = 0;
+        Best.Merit = 0;
+        var size = 1;
+
+        for (var depth = 0; depth < 42 && size > 0 && timer.ElapsedMilliseconds < deadline; depth++)
+        {
+            size = Expand(size);
+        }
+    }
+
+    private int Expand(int size)
+    {
+        Count = 0;
+
+        for (var i = 0; i < size; i++)
+        {
+            Branch(Current[i]);
+        }
+
+        (Current, Next) = (Next, Current);
+
+        for (var i = 0; i < Count; i++)
+        {
+            Current[i].State.MoveZombies();
+        }
+
+        return Count;
+    }
+
+    private void Branch(BranchPlan path)
+    {
+        var ash = path.State.Ash;
+
+        foreach (var direction in Directions)
+        {
+            var target = ash.Offset(direction.X, direction.Y);
+            Consider(path, target);
+        }
+
+        if (path.State.Volley(ash, 3002) > Best.Merit)
+        {
+            Aim(path);
+        }
+    }
+
+    private void Aim(BranchPlan path)
+    {
+        var ash = path.State.Ash;
+
+        foreach (var direction in Shots)
+        {
+            var target = ash.Offset(direction.X, direction.Y);
+            TryShot(path, target);
+        }
+    }
+
+    private void TryShot(BranchPlan path, Point target)
+    {
+        if (path.State.Volley(target, 2000) <= Best.Merit)
+        {
+            return;
+        }
+
+        Trial.State.Restore(path.State);
+        Trial.State.Resolve(target);
+        Remember(path, target);
+    }
+
+    private void Remember(BranchPlan parent, Point target)
+    {
+        if (Trial.State.Score > Best.Merit)
+        {
+            Best.Merit = Trial.State.Score;
+            Best.Extend(parent, target);
+        }
+    }
+
+    private void Consider(BranchPlan parent, Point target)
+    {
+        var world = Trial.State;
+        world.Restore(parent.State);
+        world.Resolve(target);
+
+        Remember(parent, target);
+
+        if (world.Finished || world.Remaining < 4 || world.Maximum <= Best.Merit)
+        {
+            return;
+        }
+
+        Trial.Merit = world.FormationValue();
+        var index = Slot(world.Ash);
+
+        if (index >= 0)
+        {
+            Endpoints[index] = world.Ash;
+            Trial.Extend(parent, target);
+            (Trial, Next[index]) = (Next[index], Trial);
+        }
+    }
+
+    private int Slot(Point ash)
+    {
+        var neighbor = FindNeighbor(ash);
+
+        if (neighbor < Count)
+        {
+            return Prefer(neighbor);
+        }
+
+        if (Count < Next.Length)
+        {
+            return Count++;
+        }
+
+        var worst = 0;
+
+        for (var i = 1; i < Count; i++)
+        {
+            worst = WeakerIndex(worst, i);
+        }
+
+        return Prefer(worst);
+    }
+
+    private int WeakerIndex(int first, int second)
+    {
+        if (Next[first].Merit <= Next[second].Merit)
+        {
+            return first;
+        }
+
+        return second;
+    }
+
+    private int FindNeighbor(Point ash)
+    {
+        var index = 0;
+
+        while (index < Count && Endpoints[index].DistanceSquared(ash) >= 610 * 610)
+        {
+            index++;
+        }
+
+        return index;
+    }
+
+    private int Prefer(int index)
+    {
+        if (Next[index].Merit < Trial.Merit)
+        {
+            return index;
+        }
+
+        return -1;
     }
 }
 
 public sealed class Planner
 {
+    private int BeamDeadline { get; set; } = 61;
+    private Formation Wave { get; } = new Formation();
     private Random Random { get; } = new Random(157);
     private Simulation World { get; } = new Simulation();
     private Route[] Leaders { get; } = new Route[7];
@@ -367,6 +664,11 @@ public sealed class Planner
             Evaluate(turn);
         }
 
+        if (turn.Incoming.Length >= 8 && Searching(timer))
+        {
+            TryFormation(turn, timer);
+        }
+
         for (var i = 0; i < 28000 && Searching(timer); i++)
         {
             Propose(turn);
@@ -374,6 +676,16 @@ public sealed class Planner
         }
 
         return Leaders[0].Targets[0];
+    }
+
+    private void TryFormation(Turn turn, Stopwatch timer)
+    {
+        Wave.Search(turn, timer, BeamDeadline);
+        BeamDeadline = 41;
+        Candidate.Prefix = 0;
+        Candidate.Length = Wave.Best.Length;
+        Array.Copy(Wave.Best.Targets, Candidate.Targets, Candidate.Length);
+        Evaluate(turn);
     }
 
     private bool Searching(Stopwatch timer)
@@ -423,7 +735,9 @@ public sealed class Planner
         }
 
         Candidate.Record(World, step);
+        var previous = World.Score;
         World.Play(Candidate.Targets[step]);
+        Candidate.RecordReward(step, World.Score - previous);
     }
 
     private void Rank()
@@ -468,6 +782,14 @@ public sealed class Planner
     private void Propose(Turn turn)
     {
         Parent = 0;
+
+        if (turn.Incoming.Length >= 8 && Leaders[0].Potential > 0 && Random.Next(3) == 0)
+        {
+            RefineVolley();
+
+            return;
+        }
+
         var choice = Random.Next(10);
 
         if (choice < 2)
@@ -498,6 +820,29 @@ public sealed class Planner
         }
 
         ChangeSegment(turn, start, length);
+    }
+
+    private void RefineVolley()
+    {
+        var source = Leaders[0];
+        Candidate.Copy(source, 0);
+        var start = Random.Next(source.Peak + 1);
+
+        if (Random.Next(2) == 0)
+        {
+            start = Math.Max(0, source.Peak - Random.Next(4));
+        }
+
+        var radius = Random.Next(50, 1200);
+        var dx = Random.Next(-radius, radius + 1);
+        var dy = Random.Next(-radius, radius + 1);
+        var end = Math.Min(source.Peak + 1, start + Random.Next(1, 5));
+        Candidate.Prefix = start / 4 * 4;
+
+        for (var i = start; i < end; i++)
+        {
+            Candidate.Targets[i] = source.Destination(i).Offset(dx, dy);
+        }
     }
 
     private void ChangeSegment(Turn turn, int start, int length)

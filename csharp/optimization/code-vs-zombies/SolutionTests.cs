@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using NUnit.Framework;
 
@@ -199,6 +200,163 @@ public class SolutionTests
         Assert.That(other.BetterThan(best), Is.True);
         best.Score++;
         Assert.That(best.BetterThan(other), Is.True);
+    }
+
+    [Test]
+    public void CanWaitForAWholeWaveToEnterRange()
+    {
+        var ash = new Point(8000, 4500);
+        var left = new Point(5500, 4500);
+        var right = new Point(10500, 4500);
+        var turn = new Turn(ash, [ash], [left, left, left, left, right, right, right, right]);
+        var formation = new Formation();
+
+        formation.Search(turn, new Stopwatch());
+        var world = Replay(turn, formation.Best);
+
+        Assert.That(world.Remaining, Is.Zero);
+        Assert.That(world.Alive, Is.EqualTo(1));
+        Assert.That(world.Score, Is.EqualTo(870));
+        Assert.That(world.Score, Is.EqualTo(formation.Best.Merit));
+    }
+
+    private static Simulation Replay(Turn turn, BranchPlan path)
+    {
+        var world = new Simulation();
+        world.Reset(turn);
+
+        for (var i = 0; i < path.Length; i++)
+        {
+            world.Play(path.Targets[i]);
+        }
+
+        return world;
+    }
+
+    [Test]
+    public void DiscardsThePreviousPathWhenThereIsNoRescue()
+    {
+        var ash = new Point(0, 0);
+        var victim = new Point(4000, 0);
+        var formation = new Formation();
+        var timer = new Stopwatch();
+        formation.Search(new Turn(ash, [ash], [ash]), timer);
+        Assert.That(formation.Best.Length, Is.EqualTo(1));
+
+        formation.Search(new Turn(ash, [victim], [victim]), timer);
+
+        Assert.That(formation.Best.Length, Is.Zero);
+        Assert.That(formation.Best.Merit, Is.Zero);
+    }
+
+    [Test]
+    public void PrefersADenserGroupWhenSurvivorCountsMatch()
+    {
+        var world = new Simulation();
+        var ash = new Point(0, 0);
+        world.Reset(new Turn(ash, [ash], [new Point(9000, 0)]));
+        var distant = world.FormationValue();
+
+        world.Reset(new Turn(ash, [ash], [new Point(3000, 0)]));
+
+        Assert.That(world.FormationValue(), Is.GreaterThan(distant));
+    }
+
+    [Test]
+    public void PrefersACompactWaveAtTheSameDistance()
+    {
+        var world = new Simulation();
+        var ash = new Point(5000, 4000);
+        var left = new Point(2000, 4000);
+        var right = new Point(8000, 4000);
+        world.Reset(new Turn(ash, [ash], [left, right]));
+        var separated = world.FormationValue();
+
+        world.Reset(new Turn(ash, [ash], [left, left]));
+
+        Assert.That(world.FormationValue(), Is.GreaterThan(separated));
+    }
+
+    [Test]
+    public void SplitTurnMatchesNormalSimulationAfterAHumanDies()
+    {
+        var origin = new Point(100, 50);
+        var victim = new Point(3300, 50);
+        var other = new Point(5000, 50);
+        var turn = new Turn(origin, [origin, victim], [origin, victim, other]);
+        var full = new Simulation();
+        var split = new Simulation();
+        full.Reset(turn);
+        split.Reset(turn);
+
+        full.Play(origin);
+        split.Resolve(origin);
+        Assert.That(split.NearestZombie(), Is.EqualTo(victim));
+        split.MoveZombies();
+
+        Assert.That(split.NearestZombie(), Is.EqualTo(full.NearestZombie()));
+        Assert.That(split.Alive, Is.EqualTo(full.Alive));
+        Assert.That(split.Score, Is.EqualTo(full.Score));
+    }
+
+    [Test]
+    public void AimingCountsTheBoundaryWithoutMovingOrScoring()
+    {
+        var world = new Simulation();
+        var ash = new Point(0, 0);
+        var target = new Point(1000, 0);
+        world.Reset(new Turn(ash, [ash], [new Point(3000, 0), new Point(3001, 0)]));
+
+        Assert.That(world.Volley(target, 2000), Is.EqualTo(10));
+        Assert.That(world.Volley(ash, 3002), Is.EqualTo(30));
+        Assert.That(world.Score, Is.Zero);
+        Assert.That(world.Remaining, Is.EqualTo(2));
+        Assert.That(world.Ash, Is.EqualTo(ash));
+    }
+
+    [Test]
+    public void ReturnsNoStaleTargetWhenTheSearchBudgetExpires()
+    {
+        var ash = new Point(8000, 4500);
+        var turn = new Turn(ash, [ash], [ash]);
+        var formation = new Formation();
+        var timer = new Stopwatch();
+        formation.Search(turn, timer);
+
+        formation.Search(turn, timer, 0);
+
+        Assert.That(formation.Best.Length, Is.Zero);
+        Assert.That(formation.Best.Merit, Is.Zero);
+    }
+
+    [Test]
+    public void RecomputesBestVolleyWhenReplacingTheEndOfAPath()
+    {
+        var world = new Simulation();
+        var source = new Route();
+        var child = new Route { Prefix = 4 };
+        source.Record(world, 4);
+        source.RecordReward(0, 10);
+        source.RecordReward(2, 80);
+        source.RecordReward(4, 200);
+
+        child.Resume(world, source);
+        child.RecordReward(4, 30);
+
+        Assert.That(source.Peak, Is.EqualTo(4));
+        Assert.That(child.Peak, Is.EqualTo(2));
+        child.RecordReward(0, 10);
+        Assert.That(child.Peak, Is.Zero);
+    }
+
+    [Test]
+    public void RefinesFromTheReachablePositionInsteadOfTheDistantTarget()
+    {
+        var route = new Route();
+        route.Start(new Point(12000, 0), 2);
+        route.Positions[1] = new Point(1000, 0);
+
+        Assert.That(route.Destination(1), Is.EqualTo(new Point(2000, 0)));
     }
 
     [Test]
