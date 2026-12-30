@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Linq;
 
 public static class Player
@@ -143,16 +143,25 @@ public sealed class Factory
 
     public int Available()
     {
-        var balance = Current.Units;
-        var spare = balance;
+        var reserve = 0;
 
-        for (var turn = 1; turn < Arrivals.Length; turn++)
+        for (var turn = Arrivals.Length - 1; turn >= 1; turn--)
         {
-            balance += OutputAt(turn) + Arrivals[turn];
-            spare = Math.Min(spare, balance);
+            reserve = BeforeBlast(turn, reserve);
+            reserve = Math.Max(0, reserve - OutputAt(turn) - Arrivals[turn]);
         }
 
-        return Math.Max(0, spare);
+        return Math.Max(0, Current.Units - reserve);
+    }
+
+    private int BeforeBlast(int turn, int survivors)
+    {
+        if (turn != Blast || survivors == 0)
+        {
+            return survivors;
+        }
+
+        return Math.Max(survivors + 10, 2 * survivors - 1);
     }
 }
 
@@ -247,7 +256,6 @@ public sealed class Board
 
     public static string Format(List<string> commands)
     {
-
         if (commands.Count == 0)
         {
             return "WAIT";
@@ -288,6 +296,7 @@ public sealed class Board
     private void Consider(List<Move> orders, Route route, int spare)
     {
         var target = route.Target;
+
         if (target.Blast >= route.Arrival)
         {
             return;
@@ -302,7 +311,7 @@ public sealed class Board
             return;
         }
 
-        if (future.Owner == 0 && target.Production == 0)
+        if (future.Owner == 0 && !WorthCapturing(route))
         {
             return;
         }
@@ -317,9 +326,34 @@ public sealed class Board
         }
 
         var priority = CapturePriority(route, future, needed);
-        var amount = Math.Min(spare, needed + Math.Max(0, -future.Owner) * target.Production);
+        var amount = Math.Min(spare, needed + CaptureSupport(target, future));
 
         orders.Add(new Move(route, amount, priority));
+    }
+
+    private static int CaptureSupport(Factory target, Garrison future)
+    {
+        if (future.Owner != -1)
+        {
+            return 0;
+        }
+
+        return target.Production * 2;
+    }
+
+    private static bool WorthCapturing(Route route)
+    {
+        var target = route.Target;
+
+        if (target.Production > 0)
+        {
+            return route.Distance <= target.EnemyDistance + 1;
+        }
+
+        var reachable = route.Distance <= target.EnemyDistance && route.Distance <= 7;
+        var closerToFront = target.EnemyDistance < route.Source.EnemyDistance;
+
+        return reachable && closerToFront && target.Current.Units == 0;
     }
 
     private static double CapturePriority(Route route, Garrison future, int needed)
@@ -339,9 +373,9 @@ public sealed class Board
             return priority * 1.85;
         }
 
-        if (route.Distance > target.EnemyDistance + 1)
+        if (target.Production == 0)
         {
-            return priority * .25;
+            return .32 / route.Distance;
         }
 
         return priority;
@@ -367,18 +401,81 @@ public sealed class Board
     {
         var target = route.Target;
 
-        if (target.Current.Owner == 0 && route.Distance > target.EnemyDistance + 1)
+        var nearbyExpansion = target.Current.Owner == 0 && target.Production >= 2 && route.Distance <= 4;
+
+        if (nearbyExpansion)
+        {
+            var expansion = .18 * target.Production / (route.Distance + 1);
+            orders.Add(new Move(route, spare, expansion));
+
+            return;
+        }
+
+        if (target.Current.Owner == 0 || SavesForUpgrade(route.Source))
         {
             return;
         }
 
-        if (route.Source.Production < 3 && route.Source.EnemyDistance >= 4 && route.Source.Disabled == 0)
-        {
-            return;
-        }
-
-        var priority = .02 * (1 + target.Production) / (route.Distance + 1);
+        var priority = .012 * (1 + target.Production) / (route.Distance + 1);
         orders.Add(new Move(route, spare, priority));
+    }
+
+    private static bool SavesForUpgrade(Factory source)
+    {
+        var safe = source.EnemyDistance >= 3 && source.Disabled == 0;
+        var timeToUpgrade = source.Blast == 0 || source.Blast > 3;
+
+        return safe && timeToUpgrade && source.Production is 1 or 2;
+    }
+
+    public void ReinforceFront(List<string> commands, int limit)
+    {
+        foreach (var source in Allies.OrderByDescending(factory => factory.EnemyDistance))
+        {
+            SendReserve(source, commands, limit);
+        }
+    }
+
+    private void SendReserve(Factory source, List<string> commands, int limit)
+    {
+        if (commands.Count >= limit || SavesForUpgrade(source))
+        {
+            return;
+        }
+
+        var units = source.Available();
+
+        if (units == 0 || source.EnemyDistance <= 2)
+        {
+            return;
+        }
+
+        var relay = Factories
+            .Where(target => target.EnemyDistance < source.EnemyDistance)
+            .Select(target => new Route(source, target, Distances[source.Id, target.Id]))
+            .Where(CanRelay)
+            .OrderBy(route => route.Arrival + route.Target.EnemyDistance)
+            .ThenBy(route => route.Target.EnemyDistance)
+            .FirstOrDefault();
+
+        if (relay != null)
+        {
+            commands.Add(new Move(relay, units, 0).Commit());
+        }
+    }
+
+    private static bool CanRelay(Route path)
+    {
+        var target = path.Target;
+        var travel = path.Arrival + target.EnemyDistance;
+        var detour = travel > path.Source.EnemyDistance + 1;
+
+        if (detour || target.Blast >= path.Arrival || target.EnemyDistance == 0)
+        {
+            return false;
+        }
+
+        return target.Forecast(path.Arrival).Owner == 1;
     }
 }
 
@@ -405,6 +502,8 @@ public sealed class Campaign
 
         board.AddOrders(commands, limit, .39);
         Upgrade(board, commands, limit);
+        board.AddOrders(commands, limit, .025);
+        board.ReinforceFront(commands, limit);
         board.AddOrders(commands, limit);
 
         return Board.Format(commands);
@@ -456,8 +555,8 @@ public sealed class Campaign
             return null;
         }
 
-        return board.Enemies
-            .Where(factory => factory.Blast == 0 && factory.Disabled == 0)
+        return board.Factories
+            .Where(factory => !factory.IsMine && factory.Blast == 0 && factory.Disabled == 0)
             .Where(factory => WorthBombing(factory, board))
             .OrderByDescending(factory => factory.Production * 10 + factory.Current.Units - Distance(board, factory))
             .FirstOrDefault();
@@ -469,17 +568,19 @@ public sealed class Campaign
 
         if (Turn == 1)
         {
-            return target.Production > 0;
+            return target.Current.Owner == -1 && target.Production > 0;
         }
 
-        if (target.Forecast(distance + 1).Owner != -1 || distance > 8)
+        if (target.Forecast(distance + 1).Owner != -1 || distance > 11)
         {
             return false;
         }
 
         var important = target.Production == 3 || target.Current.Units >= 18;
 
-        return important || Turn > 12 && target.Production >= 2;
+        var timelyStrike = target.Production >= 2 && (distance <= 5 || Turn > 8);
+
+        return important || timelyStrike;
     }
 
     private static int Distance(Board board, Factory target)
@@ -498,7 +599,10 @@ public sealed class Campaign
 
     private void Upgrade(Board board, List<string> commands, int limit)
     {
-        if (Turn > 188)
+        var canExpand = board.Factories.Any(factory => factory.Current.Owner == 0 && factory.Production > 0);
+        var openingDuel = Turn <= 2 && !canExpand && board.Enemies.Any();
+
+        if (Turn > 188 || openingDuel)
         {
             return;
         }

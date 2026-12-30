@@ -260,4 +260,96 @@ public class SolutionTests
 
         Assert.That(new Campaign().Plan(board, 24), Is.EqualTo(expected));
     }
+
+    [TestCase(1, 11)]
+    [TestCase(9, 19)]
+    [TestCase(10, 20)]
+    [TestCase(11, 21)]
+    [TestCase(18, 35)]
+    public void LeavesTheMinimumGarrisonForAnAttackAfterABlast(int attackers, int reserve)
+    {
+        var factory = new Factory(0) { Current = new Garrison(1, 40), Blast = 2 };
+        factory.Arrivals[3] = -attackers;
+
+        Assert.That(factory.Available(), Is.EqualTo(40 - reserve));
+
+        factory.Current = new Garrison(1, reserve);
+        Assert.That(factory.Forecast(3).Owner, Is.EqualTo(1));
+
+        factory.Current = new Garrison(1, reserve - 1);
+        Assert.That(factory.Forecast(3).Owner, Is.EqualTo(-1));
+    }
+
+    [Test]
+    public void UsesFriendlyArrivalsAfterTheExplosionBeforeReservingTroops()
+    {
+        var factory = new Factory(0) { Current = new Garrison(1, 20), Blast = 1 };
+        factory.Arrivals[2] = 4;
+        factory.Arrivals[3] = -4;
+
+        Assert.That(factory.Available(), Is.EqualTo(20));
+    }
+
+    [Test]
+    public void SecuresFreeCentralFactoryAndMovesReservesThroughIt()
+    {
+        var input = new StringReader("""
+            0 FACTORY 1 17 3 0 0
+            1 FACTORY 0 0 0 0 0
+            2 FACTORY -1 17 3 0 0
+            """);
+        var distances = new[,] { { 0, 3, 10 }, { 3, 0, 3 }, { 10, 3, 0 } };
+        var board = Board.Read(distances, input, 3);
+
+        new Campaign().Plan(board, 24);
+
+        Assert.That(board.Factories[1].Arrivals[4], Is.EqualTo(17));
+        Assert.That(board.Factories[0].Current.Units, Is.Zero);
+    }
+
+    [Test]
+    public void AvoidsRelayingIntoAnImminentExplosion()
+    {
+        var input = new StringReader("""
+            0 FACTORY 1 17 3 0 0
+            1 FACTORY 1 0 3 0 0
+            2 FACTORY -1 17 3 0 0
+            """);
+        var distances = new[,] { { 0, 3, 10 }, { 3, 0, 3 }, { 10, 3, 0 } };
+        var board = Board.Read(distances, input, 3);
+        board.Factories[1].Blast = 4;
+
+        new Campaign().Plan(board, 24);
+
+        Assert.That(board.Factories[1].Arrivals[4], Is.Zero);
+    }
+
+    [Test]
+    public void KeepsTheOpeningArmyWhenTheOnlyProductiveFactoriesAreTheBases()
+    {
+        var input = new StringReader("""
+            0 FACTORY 1 19 1 0 0
+            1 FACTORY -1 19 1 0 0
+            """);
+        var board = Board.Read(new[,] { { 0, 5 }, { 5, 0 } }, input, 2);
+
+        Assert.That(new Campaign().Plan(board, 24), Does.Not.Contain("INC"));
+    }
+
+    [Test]
+    public void TargetsAnEnemyCaptureBeforeItsFirstProductionTurn()
+    {
+        var input = new StringReader("""
+            0 FACTORY 1 12 3 0 0
+            1 FACTORY 0 4 3 0 0
+            2 FACTORY -1 12 0 0 0
+            3 TROOP -1 2 1 7 3
+            """);
+        var distances = new[,] { { 0, 2, 9 }, { 2, 0, 4 }, { 9, 4, 0 } };
+        var strategy = new Campaign();
+        strategy.Plan(BombingBoard(new[,] { { 0, 2 }, { 2, 0 } }), 24);
+        var board = Board.Read(distances, input, 4);
+
+        Assert.That(strategy.Plan(board, 24), Does.Contain("BOMB 0 1"));
+    }
 }
