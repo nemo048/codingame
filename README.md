@@ -7,6 +7,7 @@
 | Игра | Язык | Решение и тесты |
 | --- | --- | --- |
 | [Ghost in the Cell](https://www.codingame.com/multiplayer/bot-programming/ghost-in-the-cell) | C# | [Захват и оборона заводов](csharp/bot-programming/ghost-in-the-cell/) |
+| [Mad Pod Racing](https://www.codingame.com/multiplayer/bot-programming/mad-pod-racing) | C++17 | [Планирование траекторий](cpp/bot-programming/mad-pod-racing/) |
 
 ## Быстрый старт
 
@@ -16,6 +17,12 @@
 git clone https://github.com/nemo048/codingame.git
 cd codingame
 dotnet test csharp/bot-programming/ghost-in-the-cell/GhostInTheCell.csproj
+```
+
+Для Mad Pod Racing нужны Bash, g++ и awk. Проверку можно запустить из корня репозитория.
+
+```sh
+bash cpp/bot-programming/mad-pod-racing/test.sh
 ```
 
 ## Структура
