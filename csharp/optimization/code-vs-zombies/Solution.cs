@@ -92,6 +92,7 @@ public sealed class Simulation
     public int Remaining { get; private set; }
     public double Score { get; private set; }
     public double Potential { get; private set; }
+    public ReadOnlySpan<Point> Incoming => Zombies.AsSpan(0, Remaining);
     public double Maximum => Score + Bonuses[Remaining] * Alive * Alive;
     public bool Finished => Alive == 0 || Remaining == 0;
 
@@ -191,6 +192,18 @@ public sealed class Simulation
         }
 
         return Score + Bonuses[count] * Alive * Alive;
+    }
+
+    public int ResidentDistanceSquared(Point zombie)
+    {
+        var minimum = int.MaxValue;
+
+        for (var i = 0; i < Alive; i++)
+        {
+            minimum = Math.Min(minimum, zombie.DistanceSquared(Humans[i]));
+        }
+
+        return minimum;
     }
 
     public double FormationValue()
@@ -312,6 +325,194 @@ public sealed class Simulation
     }
 }
 
+public sealed class ShotFinder
+{
+    private Simulation World { get; } = new Simulation();
+    private Point Best { get; set; }
+    private double Score { get; set; }
+    private double Limit { get; set; }
+
+    public Point Find(Simulation state)
+    {
+        World.Restore(state);
+        Best = World.Ash;
+        Score = World.Volley(Best, 2000);
+        Limit = World.Volley(Best, 3002);
+
+        for (var i = 0; i < World.Remaining && Score < Limit; i++)
+        {
+            Explore(i);
+        }
+
+        return Best;
+    }
+
+    private void Explore(int index)
+    {
+        var zombie = World.Incoming[index];
+        var distance = World.Ash.DistanceSquared(zombie);
+
+        if (distance < 1000 * 1000 || distance > 3000 * 3000)
+        {
+            return;
+        }
+
+        Check(World.Ash.Towards(zombie, 1000));
+        Intersect(zombie, World.Ash, 1000);
+
+        for (var i = 0; i < index && Score < Limit; i++)
+        {
+            Intersect(zombie, World.Incoming[i], 2000);
+        }
+    }
+
+    private void Intersect(Point first, Point second, int radius)
+    {
+        var squared = first.DistanceSquared(second);
+        var sum = 2000 + radius;
+
+        if (squared == 0 || squared > sum * sum)
+        {
+            return;
+        }
+
+        var dx = second.X - first.X;
+        var dy = second.Y - first.Y;
+        var ratio = (squared + 4000000 - radius * radius) / (2.0 * squared);
+        var height = Math.Sqrt(Math.Max(0, 4000000.0 / squared - ratio * ratio));
+        var x = first.X + dx * ratio;
+        var y = first.Y + dy * ratio;
+        Round(x - dy * height, y + dx * height);
+        Round(x + dy * height, y - dx * height);
+    }
+
+    private void Round(double x, double y)
+    {
+        var point = new Point((int)Math.Floor(x), (int)Math.Floor(y));
+
+        if (point.DistanceSquared(World.Ash) > 1002 * 1002)
+        {
+            return;
+        }
+
+        Check(point.Offset(0, 0));
+        Check(point.Offset(1, 0));
+        Check(point.Offset(0, 1));
+        Check(point.Offset(1, 1));
+    }
+
+    private void Check(Point position)
+    {
+        if (Score >= Limit || World.Ash.DistanceSquared(position) > 1000 * 1000)
+        {
+            return;
+        }
+
+        var score = World.Volley(position, 2000);
+
+        if (score > Score)
+        {
+            Score = score;
+            Best = position;
+        }
+    }
+}
+
+public readonly record struct Threat(Point Zombie, Point Target, int Distance)
+{
+    public static Threat Predict(Point zombie, Turn turn)
+    {
+        var target = turn.Ash;
+        var distance = zombie.DistanceSquared(target);
+
+        foreach (var resident in turn.Humans)
+        {
+            zombie.Consider(resident, ref target, ref distance);
+        }
+
+        return new Threat(zombie, target, distance);
+    }
+
+    public Point Intercept(Point ash, Route route)
+    {
+        var projected = Zombie.Towards(Target, route.Length * 400);
+
+        var steps = 1;
+
+        while (ash.DistanceSquared(projected) > ReachSquared(steps))
+        {
+            projected = projected.Towards(Target, 400);
+            steps++;
+        }
+
+        for (var i = 0; i < steps; i++)
+        {
+            route.Targets[route.Length++] = projected;
+            ash = ash.Towards(projected, 1000);
+        }
+
+        return ash;
+    }
+
+    private static int ReachSquared(int steps)
+    {
+        var reach = 2000 + steps * 1000;
+
+        return reach * reach;
+    }
+}
+
+public sealed class Interceptions
+{
+    private Threat[] Urgent { get; } = new Threat[6];
+    public int Count { get; private set; }
+
+    public void Prepare(Turn turn)
+    {
+        Count = 0;
+
+        foreach (var zombie in turn.Incoming)
+        {
+            Insert(Threat.Predict(zombie, turn));
+        }
+    }
+
+    private void Insert(Threat threat)
+    {
+        var index = 0;
+
+        while (index < Count && Urgent[index].Distance <= threat.Distance)
+        {
+            index++;
+        }
+
+        if (index == Urgent.Length || Array.IndexOf(Urgent, threat, 0, index) >= 0)
+        {
+            return;
+        }
+
+        Count = Math.Min(Count + 1, Urgent.Length);
+        Array.Copy(Urgent, index, Urgent, index + 1, Count - index - 1);
+        Urgent[index] = threat;
+    }
+
+    public void Plan(Route route, Point ash, int order)
+    {
+        var first = order / (Count - 1);
+        var second = order % (Count - 1);
+
+        if (second >= first)
+        {
+            second++;
+        }
+
+        route.Prefix = 0;
+        route.Length = 0;
+        var position = Urgent[first].Intercept(ash, route);
+        Urgent[second].Intercept(position, route);
+    }
+}
+
 public sealed class Route
 {
     private Simulation[] Snapshots { get; } = new Simulation[20];
@@ -424,9 +625,83 @@ public sealed class BranchPlan
     }
 }
 
+public sealed class Lure
+{
+    private Point[] Zombies { get; } = new Point[100];
+    private int[] Ranges { get; } = new int[100];
+    private int Count { get; set; }
+    public Point Target { get; private set; }
+
+    public void Prepare(Simulation state)
+    {
+        Count = 0;
+        Target = state.Ash;
+        var closest = 3050 * 3050;
+
+        foreach (var zombie in state.Incoming)
+        {
+            closest = Track(state, zombie, closest);
+        }
+    }
+
+    private int Track(Simulation state, Point zombie, int closest)
+    {
+        var distance = state.Ash.DistanceSquared(zombie);
+
+        if (distance > 6000 * 6000)
+        {
+            return closest;
+        }
+
+        var range = state.ResidentDistanceSquared(zombie);
+        if (range > 2000 * 2000)
+        {
+            Zombies[Count] = zombie;
+            Ranges[Count] = range;
+            Count++;
+        }
+
+        if (range <= 2050 * 2050 || distance <= range || distance >= closest)
+        {
+            return closest;
+        }
+
+        Target = zombie.Towards(state.Ash, 2040);
+
+        return distance;
+    }
+
+    public int Followers(Point ash)
+    {
+        var count = 0;
+
+        for (var i = 0; i < Count; i++)
+        {
+            var distance = ash.DistanceSquared(Zombies[i]);
+            count += Convert.ToInt32(distance > 4000000 && distance < Ranges[i]);
+        }
+
+        return count;
+    }
+}
+
+public readonly record struct Behavior(int Sector, int Survivors, int Pursuit, int Remaining)
+{
+    public static Behavior Describe(Simulation state, int followers)
+    {
+        var sector = state.Ash.X / 1500 + state.Ash.Y / 1500 * 11;
+
+        return new Behavior(sector, state.Alive, followers / 2, state.Remaining / 3);
+    }
+}
+
 public sealed class Formation
 {
     private static int Width => 24;
+    public bool Herding { get; set; }
+    private ShotFinder Precision { get; } = new ShotFinder();
+    private Lure Crowd { get; } = new Lure();
+    private Behavior[] Cells { get; } = new Behavior[Width];
     private Point[] Endpoints { get; } = new Point[Width];
     private BranchPlan[] Current { get; set; } = CreateBeam();
     private BranchPlan[] Next { get; set; } = CreateBeam();
@@ -498,6 +773,16 @@ public sealed class Formation
     {
         var ash = path.State.Ash;
 
+        if (Herding)
+        {
+            Crowd.Prepare(path.State);
+        }
+
+        if (Herding && Crowd.Target != ash)
+        {
+            Consider(path, Crowd.Target);
+        }
+
         foreach (var direction in Directions)
         {
             var target = ash.Offset(direction.X, direction.Y);
@@ -513,6 +798,13 @@ public sealed class Formation
     private void Aim(BranchPlan path)
     {
         var ash = path.State.Ash;
+
+        if (Herding && path.State.Remaining <= 32)
+        {
+            TryShot(path, Precision.Find(path.State));
+
+            return;
+        }
 
         foreach (var direction in Shots)
         {
@@ -556,21 +848,32 @@ public sealed class Formation
         }
 
         Trial.Merit = world.FormationValue();
-        var index = Slot(world.Ash);
+
+        var behavior = default(Behavior);
+
+        if (Herding)
+        {
+            var followers = Crowd.Followers(world.Ash);
+            Trial.Merit += followers * 0.25;
+            behavior = Behavior.Describe(world, followers);
+        }
+
+        var index = Slot(world.Ash, behavior);
 
         if (index >= 0)
         {
             Endpoints[index] = world.Ash;
+            Cells[index] = behavior;
             Trial.Extend(parent, target);
             (Trial, Next[index]) = (Next[index], Trial);
         }
     }
 
-    private int Slot(Point ash)
+    private int Slot(Point ash, Behavior behavior)
     {
-        var neighbor = FindNeighbor(ash);
+        var neighbor = FindNeighbor(ash, behavior);
 
-        if (neighbor < Count)
+        if (neighbor >= 0 && neighbor < Count)
         {
             return Prefer(neighbor);
         }
@@ -600,8 +903,13 @@ public sealed class Formation
         return second;
     }
 
-    private int FindNeighbor(Point ash)
+    private int FindNeighbor(Point ash, Behavior behavior)
     {
+        if (Herding)
+        {
+            return Array.IndexOf(Cells, behavior, 0, Count);
+        }
+
         var index = 0;
 
         while (index < Count && Endpoints[index].DistanceSquared(ash) >= 610 * 610)
@@ -626,6 +934,8 @@ public sealed class Formation
 public sealed class Planner
 {
     private int BeamDeadline { get; set; } = 61;
+    private Interceptions Orders { get; } = new Interceptions();
+    private ShotFinder Aim { get; } = new ShotFinder();
     private Formation Wave { get; } = new Formation();
     private Random Random { get; } = new Random(157);
     private Simulation World { get; } = new Simulation();
@@ -647,11 +957,54 @@ public sealed class Planner
     {
         World.Reset(turn);
         Bound = World.Maximum;
-        Candidate.Copy(Leaders[0], 1);
+        ContinueRoutes(turn, timer);
+        SeedRoutes(turn, timer);
+
+        if (turn.Incoming.Length >= 8 && Searching(timer))
+        {
+            TryFormation(turn, timer, false);
+            TryFormation(turn, timer, true);
+            BeamDeadline = 41;
+        }
+
+        if (turn.Incoming.Length >= 2 && Searching(timer))
+        {
+            ImproveShot(turn, 0);
+            TryOrders(turn, timer);
+        }
+
+        if (Leaders[0].Peak > 0 && Searching(timer))
+        {
+            ImproveShot(turn, Leaders[0].Peak);
+        }
+
+        for (var i = 0; i < 8500 && Searching(timer); i++)
+        {
+            Propose(turn);
+            Evaluate(turn);
+        }
+
+        return Leaders[0].Targets[0];
+    }
+
+    private void ContinueRoutes(Turn turn, Stopwatch timer)
+    {
+        var previous = Math.Max(1, Count);
         Count = 0;
         Parent = 0;
+
+        Candidate.Copy(Leaders[0], 1);
         Evaluate(turn);
 
+        for (var i = 1; i < previous && Searching(timer); i++)
+        {
+            Candidate.Copy(Leaders[i], 1);
+            Evaluate(turn);
+        }
+    }
+
+    private void SeedRoutes(Turn turn, Stopwatch timer)
+    {
         for (var i = 0; i < turn.Humans.Length && Searching(timer); i++)
         {
             Candidate.Start(turn.Humans[i], 20);
@@ -663,25 +1016,63 @@ public sealed class Planner
             Candidate.Start(turn.Incoming[i], 6);
             Evaluate(turn);
         }
-
-        if (turn.Incoming.Length >= 8 && Searching(timer))
-        {
-            TryFormation(turn, timer);
-        }
-
-        for (var i = 0; i < 28000 && Searching(timer); i++)
-        {
-            Propose(turn);
-            Evaluate(turn);
-        }
-
-        return Leaders[0].Targets[0];
     }
 
-    private void TryFormation(Turn turn, Stopwatch timer)
+    private void TryOrders(Turn turn, Stopwatch timer)
     {
+        Orders.Prepare(turn);
+        var pairs = Orders.Count * (Orders.Count - 1);
+
+        for (var i = 0; i < pairs && Searching(timer); i++)
+        {
+            Orders.Plan(Candidate, turn.Ash, i);
+            Evaluate(turn, true);
+        }
+    }
+
+    private void ImproveShot(Turn turn, int step)
+    {
+        var source = Leaders[0];
+        World.Reset(turn);
+
+        for (var i = 0; i < step; i++)
+        {
+            World.Play(source.Targets[i]);
+        }
+
+        if (World.Volley(World.Ash, 3002) <= source.Score)
+        {
+            return;
+        }
+
+        var target = Aim.Find(World);
+
+        if (World.Volley(target, 2000) <= source.Score)
+        {
+            return;
+        }
+
+        Candidate.Copy(source, 0);
+        Candidate.Targets[step] = target;
+        Candidate.Length = step + 1;
+        Evaluate(turn);
+    }
+
+    private void TryFormation(Turn turn, Stopwatch timer, bool herding)
+    {
+        if (timer.ElapsedMilliseconds >= BeamDeadline || !Searching(timer))
+        {
+            return;
+        }
+
+        Wave.Herding = herding;
         Wave.Search(turn, timer, BeamDeadline);
-        BeamDeadline = 41;
+
+        if (Wave.Best.Length == 0 || (herding && Wave.Best.Merit <= Leaders[0].Score))
+        {
+            return;
+        }
+
         Candidate.Prefix = 0;
         Candidate.Length = Wave.Best.Length;
         Array.Copy(Wave.Best.Targets, Candidate.Targets, Candidate.Length);
@@ -694,7 +1085,7 @@ public sealed class Planner
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private void Evaluate(Turn turn)
+    private void Evaluate(Turn turn, bool challengeOnly = false)
     {
         var step = Candidate.Prefix;
 
@@ -724,7 +1115,10 @@ public sealed class Planner
             Candidate.Saved = 0;
         }
 
-        Rank();
+        if (!challengeOnly || Candidate.BetterThan(Leaders[0]))
+        {
+            Rank();
+        }
     }
 
     private void Advance(int step)

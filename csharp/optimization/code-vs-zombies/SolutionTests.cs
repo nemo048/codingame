@@ -369,4 +369,201 @@ public class SolutionTests
 
         Assert.That(output.ToString().ReplaceLineEndings("\n"), Is.EqualTo("3000 0\n3000 0\n"));
     }
+
+    [TestCase(250)]
+    [TestCase(500)]
+    [TestCase(750)]
+    public void FindsTheSingleReachableCenterOfTwoTangentDisks(int shift)
+    {
+        var ash = new Point(8000, 4500);
+        var center = ash.Offset(shift, 0);
+        var top = center.Offset(0, -2000);
+        var bottom = center.Offset(0, 2000);
+        var turn = new Turn(ash, [top, bottom], [top, bottom]);
+        var state = new Simulation();
+        state.Reset(turn);
+
+        Assert.That(new ShotFinder().Find(state), Is.EqualTo(center));
+        Assert.That(new Planner().Decide(turn, new Stopwatch()), Is.EqualTo(center));
+        Assert.That(state.Score, Is.Zero);
+    }
+
+    [Test]
+    public void KeepsTheShotOnTheMapAndWithinReach()
+    {
+        var state = new Simulation();
+        var ash = new Point(0, 0);
+        var target = new Point(3000, 0);
+        state.Reset(new Turn(ash, [ash], [target, target, new Point(3001, 0)]));
+
+        Assert.That(new ShotFinder().Find(state), Is.EqualTo(new Point(1000, 0)));
+    }
+
+    [Test]
+    public void RescuesBothRowsWithAnExactPartialStep()
+    {
+        var ash = new Point(8000, 4500);
+
+        for (var shift = 250; shift <= 750; shift += 25)
+        {
+            var center = ash.Offset(shift, 0);
+            Point[] row =
+            [
+                center.Offset(0, -2000), center.Offset(-10, -1999), center.Offset(10, -1999), center.Offset(20, -1999),
+                center.Offset(0, 2000), center.Offset(-10, 1999), center.Offset(10, 1999), center.Offset(20, 1999)
+            ];
+            var turn = new Turn(ash, row, row);
+            var state = new Simulation();
+            state.Reset(turn);
+            state.Play(new Planner().Decide(turn, new Stopwatch()));
+
+            Assert.That(state.Score, Is.EqualTo(55680));
+            Assert.That(state.Alive, Is.EqualTo(8));
+        }
+    }
+
+    [Test]
+    public void LuresZombiesOffAResidentWithoutShootingTooSoon()
+    {
+        var ash = new Point(1000, 1000);
+        var zombie = new Point(3800, 1000);
+        var resident = new Point(6000, 1000);
+        var world = new Simulation();
+        world.Reset(new Turn(ash, [resident], [zombie, zombie]));
+        var lure = new Lure();
+        lure.Prepare(world);
+
+        Assert.That(lure.Followers(ash), Is.Zero);
+        Assert.That(lure.Followers(lure.Target), Is.EqualTo(2));
+        Assert.That(lure.Followers(new Point(1800, 1000)), Is.Zero);
+        world.Play(lure.Target);
+
+        Assert.That(world.Remaining, Is.EqualTo(2));
+        Assert.That(world.NearestZombie(), Is.EqualTo(new Point(3400, 1000)));
+    }
+
+    [Test]
+    public void ClearsFollowersAndIgnoresUnreachableLures()
+    {
+        var ash = new Point(1000, 1000);
+        var world = new Simulation();
+        var lure = new Lure();
+        world.Reset(new Turn(ash, [new Point(9000, 1000)], [new Point(4000, 1000)]));
+        lure.Prepare(world);
+        Assert.That(lure.Followers(ash), Is.EqualTo(1));
+        world.Reset(new Turn(ash, [new Point(4500, 1000)], [new Point(4000, 1000)]));
+        lure.Prepare(world);
+        Assert.That(lure.Followers(ash), Is.Zero);
+        Assert.That(lure.Target, Is.EqualTo(ash));
+    }
+
+    [Test]
+    public void SeparatesNearbyRoutesWithDifferentPursuitOrSurvival()
+    {
+        var world = new Simulation();
+        var ash = new Point(8000, 4000);
+        world.Reset(new Turn(ash, [ash, ash], new Point[8]));
+        var chase = Behavior.Describe(world, 4);
+
+        Assert.That(Behavior.Describe(world, 5), Is.EqualTo(chase));
+        Assert.That(Behavior.Describe(world, 0), Is.Not.EqualTo(chase));
+        world.Reset(new Turn(ash.Offset(10, 0), [ash], new Point[8]));
+        Assert.That(Behavior.Describe(world, 4), Is.Not.EqualTo(chase));
+    }
+
+    [Test]
+    public void ReplaysOnlyPendingCommandsWithNoStaleSnapshot()
+    {
+        var old = new Route();
+        var next = new Route { Prefix = 8 };
+        old.Start(new Point(2000, 0), 3);
+        old.Targets[0] = new Point(1000, 0);
+        next.Copy(old, 1);
+        old.Targets[1] = default;
+
+        Assert.That(next.Length, Is.EqualTo(2));
+        Assert.That(next.Targets[0], Is.EqualTo(new Point(2000, 0)));
+        Assert.That(next.Prefix, Is.Zero);
+        old.Length = 1;
+        next.Copy(old, 1);
+        Assert.That(next.Length, Is.Zero);
+    }
+
+    [Test]
+    public void RechecksTheWholePopulationAfterAnUnexpectedChange()
+    {
+        var planner = new Planner();
+        var ash = new Point(8000, 4500);
+        var resident = new Point(1000, 4500);
+        var incoming = new Point(3000, 4500);
+        planner.Decide(new Turn(ash, [resident], [incoming, incoming, ash]), new Stopwatch());
+        var next = new Point(11000, 4500);
+        var turn = new Turn(ash, [next], [next]);
+        var world = new Simulation();
+        world.Reset(turn);
+        world.Play(planner.Decide(turn, new Stopwatch()));
+
+        Assert.That(world.Remaining, Is.Zero);
+        Assert.That(world.Alive, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void TriesBothOrdersAndSkipsDuplicateThreats()
+    {
+        var ash = new Point(8000, 4500);
+        var left = ash.Offset(-4000, 0);
+        var right = ash.Offset(4000, 0);
+        var turn = new Turn(ash, [ash], [left, right, left]);
+        var orders = new Interceptions();
+        var route = new Route { Prefix = 4 };
+        orders.Prepare(turn);
+        Assert.That(orders.Count, Is.EqualTo(2));
+
+        orders.Plan(route, ash, 0);
+        Assert.That(route.Prefix, Is.Zero);
+        Assert.That(route.Targets[0], Is.EqualTo(left.Offset(400, 0)));
+        Assert.That(route.Targets[route.Length - 1].X, Is.GreaterThan(ash.X));
+        orders.Plan(route, ash, 1);
+        Assert.That(route.Targets[0], Is.EqualTo(right.Offset(-400, 0)));
+        Assert.That(route.Targets[route.Length - 1].X, Is.LessThan(ash.X));
+    }
+
+    [Test]
+    public void KeepsTheSixClosestThreatsAndResetsBetweenTurns()
+    {
+        var ash = new Point(0, 0);
+        var near = new Point(100, 0);
+        var incoming = new Point[99];
+
+        for (var i = 0; i < incoming.Length; i++)
+        {
+            incoming[i] = near.Offset(98 - i, 0);
+        }
+
+        var orders = new Interceptions();
+        var route = new Route();
+        orders.Prepare(new Turn(ash, [ash], incoming));
+        Assert.That(orders.Count, Is.EqualTo(6));
+        orders.Plan(route, ash, 0);
+        Assert.That(route.Targets[0], Is.EqualTo(near));
+        orders.Prepare(new Turn(ash, [ash], [near]));
+        Assert.That(orders.Count, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void HerdingSearchFindsAnInteriorShotOnTheFirstTurn()
+    {
+        var ash = new Point(8000, 4000);
+        var center = ash.Offset(425, 125);
+        var left = center.Offset(-2000, 0);
+        var right = center.Offset(2000, 0);
+        var turn = new Turn(ash, [left, right], [left, left, left, left, right, right, right, right]);
+        var wave = new Formation { Herding = true };
+
+        wave.Search(turn, new Stopwatch());
+
+        Assert.That(wave.Best.Length, Is.EqualTo(1));
+        Assert.That(wave.Best.Targets[0], Is.EqualTo(center));
+        Assert.That(Replay(turn, wave.Best).Score, Is.EqualTo(3480));
+    }
 }
