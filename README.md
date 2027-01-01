@@ -25,6 +25,7 @@
 | [Power of Thor](https://www.codingame.com/codegolf/easy/power-of-thor) | C# | [Кратчайший путь к цели (201)](csharp/code-golf/power-of-thor/) |
 | [Temperatures](https://www.codingame.com/codegolf/easy/temperature-code-golf) | C# | [Ближайшая температура (127)](csharp/code-golf/temperature-code-golf/) |
 | [The Descent](https://www.codingame.com/codegolf/easy/the-descent-codesize) | C# | [Выбор самой высокой горы (107)](csharp/code-golf/the-descent-codesize/) |
+| [Unary](https://www.codingame.com/codegolf/easy/chuck-norris-codesize) | C# | [Унарное кодирование (159)](csharp/code-golf/chuck-norris-codesize/) |
 
 ## Быстрый старт
 
@@ -38,6 +39,7 @@ dotnet test csharp/optimization/code-of-the-rings/CodeOfTheRings.csproj
 dotnet test csharp/optimization/code-vs-zombies/CodeVsZombies.csproj
 dotnet test csharp/optimization/mars-lander/MarsLander.csproj
 dotnet test "csharp/code-golf/don't-panic/DontPanic.csproj"
+dotnet test csharp/code-golf/chuck-norris-codesize/Unary.csproj
 dotnet test csharp/code-golf/power-of-thor/PowerOfThor.csproj
 dotnet test csharp/code-golf/temperature-code-golf/Temperatures.csproj
 dotnet test csharp/code-golf/the-descent-codesize/TheDescent.csproj

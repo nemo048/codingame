@@ -1,0 +1,1 @@
+using static System.Console;int p=2;var s="";foreach(int c in ReadLine()!)for(int i=7;i-->0;){int b=c>>i&1;s+=b==p?"0":(p=b)>0?" 0 0":" 00 0";}Write(s.Trim());
