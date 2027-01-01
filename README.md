@@ -24,6 +24,7 @@
 | [Don't Panic](https://www.codingame.com/codegolf/easy/don%27t-panic) | C# | [Управление клонами за 198 символов](csharp/code-golf/don%27t-panic/) |
 | [Power of Thor](https://www.codingame.com/codegolf/easy/power-of-thor) | C# | [Кратчайший путь к цели (201)](csharp/code-golf/power-of-thor/) |
 | [Temperatures](https://www.codingame.com/codegolf/easy/temperature-code-golf) | C# | [Ближайшая температура (127)](csharp/code-golf/temperature-code-golf/) |
+| [The Descent](https://www.codingame.com/codegolf/easy/the-descent-codesize) | C# | [Выбор самой высокой горы (107)](csharp/code-golf/the-descent-codesize/) |
 
 ## Быстрый старт
 
@@ -39,6 +40,7 @@ dotnet test csharp/optimization/mars-lander/MarsLander.csproj
 dotnet test "csharp/code-golf/don't-panic/DontPanic.csproj"
 dotnet test csharp/code-golf/power-of-thor/PowerOfThor.csproj
 dotnet test csharp/code-golf/temperature-code-golf/Temperatures.csproj
+dotnet test csharp/code-golf/the-descent-codesize/TheDescent.csproj
 ```
 
 Для Mad Pod Racing нужны Bash, g++ и awk. Проверку можно запустить из корня репозитория.

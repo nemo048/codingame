@@ -1,0 +1,1 @@
+using System.Linq;using static System.Console;for(;;)WriteLine(Enumerable.Range(0,8).MaxBy(i=>ReadLine()));
