@@ -1,0 +1,1 @@
+using static System.Console;var a=System.Array.ConvertAll(ReadLine()!.Split(),int.Parse);for(int x=a[0]-a[2],y=a[1]-a[3],i=0;ReadLine()!=null;i++)WriteLine((y>i?"S":y<-i?"N":"")+(x>i?"E":x<-i?"W":""));

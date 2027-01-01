@@ -22,6 +22,7 @@
 | Игра | Язык | Решение и тесты |
 | --- | --- | --- |
 | [Don't Panic](https://www.codingame.com/codegolf/easy/don%27t-panic) | C# | [Управление клонами за 198 символов](csharp/code-golf/don%27t-panic/) |
+| [Power of Thor](https://www.codingame.com/codegolf/easy/power-of-thor) | C# | [Кратчайший путь к цели (201)](csharp/code-golf/power-of-thor/) |
 | [Temperatures](https://www.codingame.com/codegolf/easy/temperature-code-golf) | C# | [Ближайшая температура (127)](csharp/code-golf/temperature-code-golf/) |
 
 ## Быстрый старт
@@ -36,6 +37,7 @@ dotnet test csharp/optimization/code-of-the-rings/CodeOfTheRings.csproj
 dotnet test csharp/optimization/code-vs-zombies/CodeVsZombies.csproj
 dotnet test csharp/optimization/mars-lander/MarsLander.csproj
 dotnet test "csharp/code-golf/don't-panic/DontPanic.csproj"
+dotnet test csharp/code-golf/power-of-thor/PowerOfThor.csproj
 dotnet test csharp/code-golf/temperature-code-golf/Temperatures.csproj
 ```
 
