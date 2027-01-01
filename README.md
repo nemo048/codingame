@@ -13,6 +13,7 @@
 
 | Игра | Язык | Решение и тесты |
 | --- | --- | --- |
+| [Code of the Rings](https://www.codingame.com/multiplayer/optimization/code-of-the-rings) | C# | [Поиск коротких программ с циклами](csharp/optimization/code-of-the-rings/) |
 | [Code vs Zombies](https://www.codingame.com/multiplayer/optimization/code-vs-zombies) | C# | [Спасение людей и поиск выгодных серий](csharp/optimization/code-vs-zombies/) |
 | [Mars Lander](https://www.codingame.com/multiplayer/optimization/mars-lander) | C# | [Посадка с экономией топлива](csharp/optimization/mars-lander/) |
 
@@ -30,6 +31,7 @@
 git clone https://github.com/nemo048/codingame.git
 cd codingame
 dotnet test csharp/bot-programming/ghost-in-the-cell/GhostInTheCell.csproj
+dotnet test csharp/optimization/code-of-the-rings/CodeOfTheRings.csproj
 dotnet test csharp/optimization/code-vs-zombies/CodeVsZombies.csproj
 dotnet test csharp/optimization/mars-lander/MarsLander.csproj
 dotnet test "csharp/code-golf/don't-panic/DontPanic.csproj"
