@@ -1,0 +1,1 @@
+using System.Linq;using static System.Console;Write(ReadLine()=="0"?0:ReadLine()!.Split().Select(int.Parse).MinBy(x=>2*x*x-x));
