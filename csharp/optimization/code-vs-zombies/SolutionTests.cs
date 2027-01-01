@@ -566,4 +566,53 @@ public class SolutionTests
         Assert.That(wave.Best.Targets[0], Is.EqualTo(center));
         Assert.That(Replay(turn, wave.Best).Score, Is.EqualTo(3480));
     }
+
+    [Test]
+    public void IsolatesRandomChoicesFromThePreviousSearchLength()
+    {
+        var first = new Planner();
+        var second = new Planner();
+        var timer = new Stopwatch();
+        var ash = new Point(8000, 4500);
+        var immediate = new Turn(ash, [ash], [ash]);
+        var scattered = new Turn(ash, [new Point(600, 5800), new Point(9400, 1100)],
+            [new Point(1550, 1800), new Point(13500, 2600), new Point(7200, 7500)]);
+
+        first.Decide(scattered, timer);
+        second.Decide(immediate, timer);
+        first.Decide(immediate, timer);
+        second.Decide(immediate, timer);
+
+        Assert.That(first.Decide(scattered, timer), Is.EqualTo(second.Decide(scattered, timer)));
+    }
+
+    [TestCase(8)]
+    [TestCase(23)]
+    [TestCase(24)]
+    [TestCase(30)]
+    public void ReconfiguresTheBeamAfterHerding(int count)
+    {
+        var ash = new Point(8000, 4500);
+        var zombies = new Point[count];
+
+        for (var i = 0; i < count; i++)
+        {
+            zombies[i] = new Point(2000 + i % 6 * 2100, 1000 + i / 6 * 1500);
+        }
+
+        var turn = new Turn(ash, [new Point(500, 3000), new Point(14000, 6500)], zombies);
+        var timer = new Stopwatch();
+        var fresh = new Formation();
+        var reused = new Formation { Herding = true };
+        reused.Search(turn, timer);
+        reused.Herding = false;
+        reused.Search(turn, timer);
+        fresh.Search(turn, timer);
+
+        Assert.That(fresh.Best.Merit, Is.Positive);
+        Assert.That(reused.Best.Merit, Is.EqualTo(fresh.Best.Merit));
+        Assert.That(reused.Best.Length, Is.EqualTo(fresh.Best.Length));
+        var length = fresh.Best.Length;
+        Assert.That(reused.Best.Targets[..length], Is.EqualTo(fresh.Best.Targets[..length]));
+    }
 }

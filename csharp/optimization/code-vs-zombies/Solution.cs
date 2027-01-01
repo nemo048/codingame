@@ -181,6 +181,7 @@ public sealed class Simulation
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public double Volley(Point position, int radius)
     {
         var count = 0;
@@ -206,6 +207,7 @@ public sealed class Simulation
         return minimum;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public double FormationValue()
     {
         if (Finished)
@@ -671,6 +673,7 @@ public sealed class Lure
         return distance;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public int Followers(Point ash)
     {
         var count = 0;
@@ -697,7 +700,10 @@ public readonly record struct Behavior(int Sector, int Survivors, int Pursuit, i
 
 public sealed class Formation
 {
-    private static int Width => 24;
+    private static int Width => 28;
+    private static int CompactWidth => 12;
+    private int Capacity { get; set; }
+    private int Spacing { get; set; }
     public bool Herding { get; set; }
     private ShotFinder Precision { get; } = new ShotFinder();
     private Lure Crowd { get; } = new Lure();
@@ -707,7 +713,9 @@ public sealed class Formation
     private BranchPlan[] Next { get; set; } = CreateBeam();
     private BranchPlan Trial { get; set; } = new BranchPlan();
     private int Count { get; set; }
-    private Point[] Directions { get; } = CreateDirections(14, 1000);
+    private Point[] WideDirections { get; } = CreateDirections(12, 1000);
+    private Point[] FineDirections { get; } = CreateDirections(16, 1000);
+    private Point[] Directions { get; set; } = Array.Empty<Point>();
     private Point[] Shots { get; } = CreateDirections(48, 999);
     public BranchPlan Best { get; } = new BranchPlan();
 
@@ -738,6 +746,7 @@ public sealed class Formation
 
     public void Search(Turn turn, Stopwatch timer, int deadline = 50)
     {
+        Configure(turn.Incoming.Length);
         Current[0].State.Reset(turn);
         Current[0].Length = 0;
         Best.Length = 0;
@@ -747,6 +756,20 @@ public sealed class Formation
         for (var depth = 0; depth < 42 && size > 0 && timer.ElapsedMilliseconds < deadline; depth++)
         {
             size = Expand(size);
+        }
+    }
+
+    private void Configure(int zombies)
+    {
+        Capacity = CompactWidth;
+        Spacing = 750;
+        Directions = FineDirections;
+
+        if (!Herding && zombies >= 2 * CompactWidth)
+        {
+            Capacity = Width;
+            Spacing = 900;
+            Directions = WideDirections;
         }
     }
 
@@ -769,6 +792,7 @@ public sealed class Formation
         return Count;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void Branch(BranchPlan path)
     {
         var ash = path.State.Ash;
@@ -834,6 +858,7 @@ public sealed class Formation
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void Consider(BranchPlan parent, Point target)
     {
         var world = Trial.State;
@@ -869,6 +894,7 @@ public sealed class Formation
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private int Slot(Point ash, Behavior behavior)
     {
         var neighbor = FindNeighbor(ash, behavior);
@@ -878,7 +904,7 @@ public sealed class Formation
             return Prefer(neighbor);
         }
 
-        if (Count < Next.Length)
+        if (Count < Capacity)
         {
             return Count++;
         }
@@ -903,6 +929,7 @@ public sealed class Formation
         return second;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private int FindNeighbor(Point ash, Behavior behavior)
     {
         if (Herding)
@@ -912,7 +939,7 @@ public sealed class Formation
 
         var index = 0;
 
-        while (index < Count && Endpoints[index].DistanceSquared(ash) >= 610 * 610)
+        while (index < Count && Endpoints[index].DistanceSquared(ash) >= Spacing * Spacing)
         {
             index++;
         }
@@ -933,11 +960,12 @@ public sealed class Formation
 
 public sealed class Planner
 {
-    private int BeamDeadline { get; set; } = 61;
+    private static int BeamDeadline => 52;
     private Interceptions Orders { get; } = new Interceptions();
     private ShotFinder Aim { get; } = new ShotFinder();
     private Formation Wave { get; } = new Formation();
-    private Random Random { get; } = new Random(157);
+    private Random Seeds { get; } = new Random(157);
+    private Random Random { get; set; } = Random.Shared;
     private Simulation World { get; } = new Simulation();
     private Route[] Leaders { get; } = new Route[7];
     private Route Candidate { get; set; } = new Route();
@@ -957,14 +985,13 @@ public sealed class Planner
     {
         World.Reset(turn);
         Bound = World.Maximum;
+        Random = new Random(Seeds.Next());
         ContinueRoutes(turn, timer);
         SeedRoutes(turn, timer);
 
         if (turn.Incoming.Length >= 8 && Searching(timer))
         {
             TryFormation(turn, timer, false);
-            TryFormation(turn, timer, true);
-            BeamDeadline = 41;
         }
 
         if (turn.Incoming.Length >= 2 && Searching(timer))
@@ -978,13 +1005,31 @@ public sealed class Planner
             ImproveShot(turn, Leaders[0].Peak);
         }
 
-        for (var i = 0; i < 8500 && Searching(timer); i++)
+        Refine(turn, timer);
+
+        if (turn.Incoming.Length >= 8)
+        {
+            TryFormation(turn, timer, true);
+        }
+
+        return Leaders[0].Targets[0];
+    }
+
+    private void Refine(Turn turn, Stopwatch timer)
+    {
+        var attempts = 192;
+
+        if (turn.Incoming.Length < 8)
+        {
+            var pairs = turn.Incoming.Length * turn.Humans.Length;
+            attempts = Math.Min(4096, 65536 / pairs);
+        }
+
+        for (var i = 0; i < attempts && Searching(timer); i++)
         {
             Propose(turn);
             Evaluate(turn);
         }
-
-        return Leaders[0].Targets[0];
     }
 
     private void ContinueRoutes(Turn turn, Stopwatch timer)
@@ -1060,13 +1105,20 @@ public sealed class Planner
 
     private void TryFormation(Turn turn, Stopwatch timer, bool herding)
     {
-        if (timer.ElapsedMilliseconds >= BeamDeadline || !Searching(timer))
+        var deadline = BeamDeadline;
+
+        if (herding)
+        {
+            deadline = 68;
+        }
+
+        if (timer.ElapsedMilliseconds >= deadline || !Searching(timer))
         {
             return;
         }
 
         Wave.Herding = herding;
-        Wave.Search(turn, timer, BeamDeadline);
+        Wave.Search(turn, timer, deadline);
 
         if (Wave.Best.Length == 0 || (herding && Wave.Best.Merit <= Leaders[0].Score))
         {
@@ -1081,7 +1133,7 @@ public sealed class Planner
 
     private bool Searching(Stopwatch timer)
     {
-        return Leaders[0].Score < Bound && timer.ElapsedMilliseconds < 64;
+        return Leaders[0].Score < Bound && timer.ElapsedMilliseconds < 72;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
