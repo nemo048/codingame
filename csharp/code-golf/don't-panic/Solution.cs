@@ -1,0 +1,1 @@
+using static System.Console;var a=new int[58];while(ReadLine()?.Split()is{}s){int l=s.Length,x=s[l/2-1][0],y=int.Parse(s[l/2]);if(l==3)WriteLine((a[x]-y)*(s[2][0]-78)<0?"BLOCK":"WAIT");else a[x]=y;}

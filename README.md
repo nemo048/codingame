@@ -16,6 +16,12 @@
 | [Code vs Zombies](https://www.codingame.com/multiplayer/optimization/code-vs-zombies) | C# | [Спасение людей и поиск выгодных серий](csharp/optimization/code-vs-zombies/) |
 | [Mars Lander](https://www.codingame.com/multiplayer/optimization/mars-lander) | C# | [Посадка с экономией топлива](csharp/optimization/mars-lander/) |
 
+## Code Golf
+
+| Игра | Язык | Решение и тесты |
+| --- | --- | --- |
+| [Don't Panic](https://www.codingame.com/codegolf/easy/don%27t-panic) | C# | [Управление клонами за 198 символов](csharp/code-golf/don%27t-panic/) |
+
 ## Быстрый старт
 
 Для C# нужен [SDK .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0). Каждый бот имеет отдельный проект NUnit. При первом запуске тестов зависимости загружаются из NuGet.
@@ -26,6 +32,7 @@ cd codingame
 dotnet test csharp/bot-programming/ghost-in-the-cell/GhostInTheCell.csproj
 dotnet test csharp/optimization/code-vs-zombies/CodeVsZombies.csproj
 dotnet test csharp/optimization/mars-lander/MarsLander.csproj
+dotnet test "csharp/code-golf/don't-panic/DontPanic.csproj"
 ```
 
 Для Mad Pod Racing нужны Bash, g++ и awk. Проверку можно запустить из корня репозитория.
