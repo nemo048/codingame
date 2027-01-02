@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | [Ghost in the Cell](https://www.codingame.com/multiplayer/bot-programming/ghost-in-the-cell) | C# | [Захват и оборона заводов](csharp/bot-programming/ghost-in-the-cell/) |
 | [Mad Pod Racing](https://www.codingame.com/multiplayer/bot-programming/mad-pod-racing) | C++17 | [Планирование траекторий](cpp/bot-programming/mad-pod-racing/) |
+| [Ocean of Code](https://www.codingame.com/multiplayer/bot-programming/ocean-of-code) | C# | [Поиск подлодки по радиоперехватам](csharp/bot-programming/ocean-of-code/) |
 
 ## Optimization
 
@@ -35,6 +36,7 @@
 git clone https://github.com/nemo048/codingame.git
 cd codingame
 dotnet test csharp/bot-programming/ghost-in-the-cell/GhostInTheCell.csproj
+dotnet test csharp/bot-programming/ocean-of-code/OceanOfCode.csproj
 dotnet test csharp/optimization/code-of-the-rings/CodeOfTheRings.csproj
 dotnet test csharp/optimization/code-vs-zombies/CodeVsZombies.csproj
 dotnet test csharp/optimization/mars-lander/MarsLander.csproj
