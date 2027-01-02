@@ -109,17 +109,66 @@ public sealed class SolutionTests
         Assert.That(captain.Turn([2, 0, 5, 5, 1, -1, -1, -1], "NA", "SURFACE 1"), Does.StartWith("MOVE W"));
     }
 
-    [TestCase(0, "TORPEDO 4 0|MOVE E TORPEDO")]
-    [TestCase(1, "MOVE E TORPEDO|TORPEDO 4 0")]
+    [TestCase(0, "TORPEDO 5 0|MOVE E TORPEDO")]
+    [TestCase(1, "MOVE E TORPEDO|TORPEDO 5 0")]
     public void OrdersShotAndMoveByCharge(int cooldown, string expected)
     {
-        var captain = new Captain(Sea(0, 1, 2, 3, 4));
-        var state = new[] { 0, 0, 6, 6, cooldown, -1, -1, -1 };
-        captain.Turn([0, 0, 6, 6, 3, -1, -1, -1], "NA", "MOVE E");
-        captain.Turn([0, 0, 6, 6, 3, -1, -1, -1], "NA", "MOVE E");
-        captain.Turn([0, 0, 6, 6, 3, -1, -1, -1], "NA", "MOVE E");
+        var captain = new Captain(Sea(1, 2, 3, 4, 5));
+        var state = new[] { 1, 0, 6, 5, cooldown, -1, -1, -1 };
 
-        Assert.That(captain.Turn(state, "NA", "MOVE E"), Is.EqualTo(expected));
+        Assert.That(captain.Turn(state, "NA", "SURFACE 2"), Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void SilenceBranchesWithoutTurningOrCrossingLand()
+    {
+        var sea = Sea(0, 1, 2, 3, 4, 5, 16, 30);
+        var radar = new Radar(sea);
+        radar.Observe("NA", 2, 0);
+        radar.Observe("SILENCE", 0, -1);
+
+        Assert.That(radar.Tracks.Select(t => t.Cell), Is.EquivalentTo(new[] { 0, 1, 2, 3, 4 }));
+    }
+
+    [Test]
+    public void SilenceRespectsExistingTrail()
+    {
+        var radar = new Radar(Sea(0, 1, 2, 3));
+        radar.Observe("MOVE E", 2, 0);
+        radar.Observe("SILENCE", 0, -1);
+
+        Assert.That(radar.Tracks.Select(t => t.Cell), Is.EquivalentTo(new[] { 1, 2, 3 }));
+    }
+
+    [TestCase("Y", 5)]
+    [TestCase("N", 6)]
+    public void SonarFiltersBeforeOpponentCrossesSectorBoundary(string result, int cell)
+    {
+        var radar = new Radar(Sea(4, 5, 6));
+        radar.Listen(1, result);
+        radar.Observe("MOVE E", 0, -1);
+
+        Assert.That(radar.Tracks.Single().Cell, Is.EqualTo(cell));
+    }
+
+    [Test]
+    public void RepeatedSilenceKeepsAllReachableLocations()
+    {
+        var sea = new Ocean(new string('.', Ocean.Size));
+        var radar = new Radar(sea);
+        radar.Observe("SILENCE", 0, -1);
+        radar.Observe("SILENCE", 0, -1);
+
+        Assert.That(radar.Tracks.Select(t => t.Cell), Is.EquivalentTo(sea.Water));
+    }
+
+    [Test]
+    public void UsesChargedDevicesOnlyWhenAvailable()
+    {
+        var captain = new Captain(new Ocean(new string('.', Ocean.Size)));
+        var commands = captain.Turn([7, 7, 6, 6, 3, 0, 0, -1], "NA", "NA");
+
+        Assert.That(commands, Does.Match(@"^MOVE [NESW] TORPEDO\|SILENCE [NESW] [1-4]\|SONAR [1-9]$"));
     }
 
     [TestCase(0)]

@@ -62,11 +62,49 @@ public sealed class Ocean
     {
         foreach (var step in Exits[cell])
         {
-            var next = step.Cell;
-            if (search.Distances[next] != Size || (blocked & Bits[next]) != 0) continue;
-            search.Distances[next] = search.Distances[cell] + 1;
-            search.Queue.Enqueue(next);
+            Enqueue(step.Cell, search.Distances[cell] + 1, (blocked, search.Queue, search.Distances));
         }
+    }
+
+    private void Enqueue(int next, int distance, (BigInteger Blocked, Queue<int> Queue, int[] Distances) search)
+    {
+        if (search.Distances[next] != Size || (search.Blocked & Bits[next]) != 0)
+        {
+            return;
+        }
+
+        search.Distances[next] = distance;
+        search.Queue.Enqueue(next);
+    }
+
+    public IEnumerable<Run> Runs(Track start)
+    {
+        return Exits[start.Cell].SelectMany(step => Straight(start, step.Direction));
+    }
+
+    private IEnumerable<Run> Straight(Track start, char direction)
+    {
+        var next = Advance(start, direction);
+        var distance = 1;
+
+        while (next is { } current && distance <= 4)
+        {
+            yield return new Run(current, direction, distance);
+            distance++;
+            next = Advance(current, direction);
+        }
+    }
+
+    public Track? Advance(Track track, char direction)
+    {
+        var step = Exits[track.Cell].FirstOrDefault(exit => exit.Direction == direction);
+
+        if (step.Direction != direction || (track.Trail & Bits[step.Cell]) != 0)
+        {
+            return null;
+        }
+
+        return new Track(step.Cell, track.Trail | Bits[step.Cell], track.Loss);
     }
 
     public static int Sector(int cell)
@@ -97,6 +135,8 @@ public sealed class Ocean
 
 public readonly record struct Track(int Cell, BigInteger Trail, int Loss = 0);
 
+public readonly record struct Run(Track End, char Direction, int Length);
+
 public sealed class Radar
 {
     private Ocean Map { get; }
@@ -106,6 +146,22 @@ public sealed class Radar
     {
         Map = map;
         Tracks = map.Water.Select(cell => new Track(cell, map.Bits[cell])).ToList();
+    }
+
+    public void Listen(int sector, string result)
+    {
+        if (sector == 0 || result == "NA")
+        {
+            return;
+        }
+
+        var inside = result == "Y";
+        var filtered = Tracks.Where(t => (Ocean.Sector(t.Cell) == sector) == inside).ToList();
+
+        if (filtered.Count != 0)
+        {
+            Tracks = filtered;
+        }
     }
 
     public void Observe(string orders, int loss, int shot)
@@ -135,13 +191,11 @@ public sealed class Radar
         switch (order[0])
         {
             case "MOVE":
-                var moved = new List<Track>();
-
-                foreach (var track in Tracks)
-                {
-                    Move(track, order[1][0], moved);
-                }
-                Tracks = moved;
+                Tracks = Tracks.Select(t => Map.Advance(t, order[1][0]))
+                    .Where(next => next.HasValue).Select(next => next.GetValueOrDefault()).ToList();
+                break;
+            case "SILENCE":
+                ExpandSilence();
                 break;
             case "SURFACE":
                 var sector = int.Parse(order[1]);
@@ -156,13 +210,25 @@ public sealed class Radar
         }
     }
 
-    private void Move(Track track, char direction, List<Track> moved)
+    private void ExpandSilence()
     {
-        foreach (var step in Map.Exits[track.Cell])
+        var expanded = new HashSet<Track>(Tracks);
+
+        foreach (var track in Tracks)
         {
-            if (step.Direction != direction || (track.Trail & Map.Bits[step.Cell]) != 0) continue;
-            moved.Add(new Track(step.Cell, track.Trail | Map.Bits[step.Cell], track.Loss));
+            expanded.UnionWith(Map.Runs(track).Select(run => run.End));
         }
+
+        if (expanded.Count <= 480)
+        {
+            Tracks = expanded.ToList();
+
+            return;
+        }
+
+        Tracks = expanded.GroupBy(track => (track.Cell, track.Loss))
+            .Select(group => group.Aggregate((a, b) => a with { Trail = a.Trail & b.Trail }))
+            .ToList();
     }
 }
 
@@ -175,6 +241,7 @@ public sealed class Captain
     private Radar Enemy { get; }
     private BigInteger Trail { get; set; }
     private int EnemyLife { get; set; } = 6;
+    private int LastSector { get; set; }
     private int LastShot { get; set; } = -1;
     private int[] Positions { get; set; } = Array.Empty<int>();
 
@@ -194,6 +261,8 @@ public sealed class Captain
     {
         var here = state[0] + Ocean.Width * state[1];
         Trail |= Map.Bits[here];
+        Enemy.Listen(LastSector, sonar);
+        LastSector = 0;
         Enemy.Observe(orders, EnemyLife - state[3], LastShot);
         EnemyLife = state[3];
         Positions = Enemy.Tracks.Select(t => t.Cell).Distinct().ToArray();
@@ -211,7 +280,9 @@ public sealed class Captain
         var plan = options.Select(step => ChooseShot(step, before, state[4]))
             .OrderByDescending(Score).First();
 
-        return Commands(plan);
+        Trail |= Map.Bits[plan.Step.Cell];
+
+        return Commands(plan, state);
     }
 
     private Plan ChooseShot(Step step, Shot before, int cooldown)
@@ -235,17 +306,8 @@ public sealed class Captain
             return best;
         }
 
-        foreach (var target in Map.Targets[source])
-        {
-            var value = ExpectedDamage(source, target);
-
-            if (value > best.Value)
-            {
-                best = new Shot(target, value);
-            }
-        }
-
-        return best;
+        return Map.Targets[source].Select(target => new Shot(target, ExpectedDamage(source, target)))
+            .Where(shot => shot.Value > 0).DefaultIfEmpty(best).MaxBy(shot => shot.Value);
     }
 
     private double ExpectedDamage(int source, int target)
@@ -267,11 +329,6 @@ public sealed class Captain
 
     private double Score(Plan plan)
     {
-        var cell = plan.Step.Cell;
-        var space = Map.Search(cell, Trail).Count;
-        var exits = Map.Exits[cell].Count(step => (Trail & Map.Bits[step.Cell]) == 0);
-        var pursuit = Positions.Average(other => Math.Abs(Map.Distance[cell][other] - 3));
-        var safety = Math.Min(18, space) * 0.38 + Math.Log(space) * 0.5 + exits * 0.22;
         var value = plan.Shot.Value * 34;
 
         if (plan.First)
@@ -279,27 +336,94 @@ public sealed class Captain
             value *= 1.15;
         }
 
-        return safety - pursuit + value;
+        return Mobility(plan.Step.Cell, Trail) + value;
     }
 
-    private string Commands(Plan plan)
+    private double Mobility(int cell, BigInteger blocked)
     {
-        var move = $"MOVE {plan.Step.Direction} TORPEDO";
+        var space = Map.Search(cell, blocked).Count;
+        var exits = Map.Exits[cell].Count(step => (blocked & Map.Bits[step.Cell]) == 0);
+        var pursuit = Positions.Average(other => Math.Abs(Map.Distance[cell][other] - 3));
+        var safety = Math.Min(18, space) * 0.38 + Math.Log(space) * 0.5 + exits * 0.22;
+
+        return safety - pursuit;
+    }
+
+    private static string Charge(Plan plan, int[] state)
+    {
+        if (plan.First || state[4] > 0)
+        {
+            return "TORPEDO";
+        }
+
+        if (state[6] > 0)
+        {
+            return "SILENCE";
+        }
+
+        if (state[5] > 0)
+        {
+            return "SONAR";
+        }
+
+        return "TORPEDO";
+    }
+
+    private string Commands(Plan plan, int[] state)
+    {
+        var charge = Charge(plan, state);
+        var actions = new List<string> { $"MOVE {plan.Step.Direction} {charge}" };
         LastShot = plan.Shot.Target;
 
-        if (LastShot < 0)
+        if (LastShot >= 0)
         {
-            return move;
+            actions.Insert(Convert.ToInt32(!plan.First), "TORPEDO " + Ocean.Coordinates(LastShot));
         }
 
-        var fire = "TORPEDO " + Ocean.Coordinates(LastShot);
-
-        if (plan.First)
+        if (state[6] == 0 || state[6] == 1 && charge == "SILENCE")
         {
-            return fire + "|" + move;
+            Evade(plan.Step.Cell, actions);
         }
 
-        return move + "|" + fire;
+        if (state[5] == 0 || state[5] == 1 && charge == "SONAR")
+        {
+            Scan(actions);
+        }
+
+        return string.Join("|", actions);
+    }
+
+    private void Evade(int cell, List<string> actions)
+    {
+        var options = Map.Runs(new Track(cell, Trail)).ToArray();
+
+        if (options.Length == 0)
+        {
+            return;
+        }
+
+        var best = options.MaxBy(run => Mobility(run.End.Cell, run.End.Trail) - 0.15 * run.Length);
+
+        if (Mobility(best.End.Cell, best.End.Trail) < Mobility(cell, Trail) - 1.5)
+        {
+            return;
+        }
+
+        Trail = best.End.Trail;
+        actions.Add($"SILENCE {best.Direction} {best.Length}");
+    }
+
+    private void Scan(List<string> actions)
+    {
+        var groups = Positions.GroupBy(Ocean.Sector).ToArray();
+
+        if (groups.Length < 2)
+        {
+            return;
+        }
+
+        LastSector = groups.OrderBy(group => Math.Abs(Positions.Length - 2 * group.Count())).First().Key;
+        actions.Add($"SONAR {LastSector}");
     }
 }
 
